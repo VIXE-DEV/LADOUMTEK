@@ -14,6 +14,7 @@ describe('AnimalsService', () => {
     name: 'Aïcha',
     sex: 'FEMALE',
     birthDate: new Date('2024-02-29T00:00:00.000Z'),
+    ownerAccountId: null,
     createdAt: new Date('2026-11-29T10:00:00.000Z'),
     updatedAt: new Date('2026-11-29T10:00:00.000Z'),
   };
@@ -64,12 +65,15 @@ describe('AnimalsService', () => {
   it('creates an animal with normalized optional values', async () => {
     prisma.animal.create = jest.fn().mockResolvedValue(animal);
 
-    await service.create({
-      earTag: '  LDM-001 ',
-      name: '  Aïcha  ',
-      sex: 'FEMALE',
-      birthDate: '2024-02-29',
-    });
+    await service.create(
+      {
+        earTag: '  LDM-001 ',
+        name: '  Aïcha  ',
+        sex: 'FEMALE',
+        birthDate: '2024-02-29',
+      },
+      'account-id',
+    );
 
     expect(prisma.animal.create).toHaveBeenCalledWith({
       data: {
@@ -77,6 +81,7 @@ describe('AnimalsService', () => {
         name: 'Aïcha',
         sex: 'FEMALE',
         birthDate: new Date('2024-02-29T00:00:00.000Z'),
+        ownerAccountId: 'account-id',
       },
     });
   });
@@ -90,7 +95,7 @@ describe('AnimalsService', () => {
     );
 
     await expect(
-      service.create({ earTag: 'LDM-001', sex: 'FEMALE' }),
+      service.create({ earTag: 'LDM-001', sex: 'FEMALE' }, 'account-id'),
     ).rejects.toBeInstanceOf(ConflictException);
   });
 

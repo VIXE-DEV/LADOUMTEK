@@ -2,6 +2,7 @@
 
 import type { AnimalInput, AnimalRecord, AnimalSex } from '@ladoumtek/shared';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { AuthGate } from '../../components/auth-gate';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const EMPTY_FORM = {
@@ -48,6 +49,7 @@ async function getResponseError(response: Response): Promise<string> {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}/api/animals${path}`, {
     ...init,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...init?.headers,
@@ -59,7 +61,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export default function AnimalsPage() {
+function AnimalsRegistry() {
   const [animals, setAnimals] = useState<AnimalRecord[]>([]);
   const [form, setForm] = useState<AnimalForm>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -281,5 +283,13 @@ export default function AnimalsPage() {
         )}
       </section>
     </main>
+  );
+}
+
+export default function AnimalsPage() {
+  return (
+    <AuthGate>
+      <AnimalsRegistry />
+    </AuthGate>
   );
 }

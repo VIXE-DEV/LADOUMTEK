@@ -27,7 +27,10 @@ export class AnimalsService {
     return this.toRecord(animal);
   }
 
-  async create(input: AnimalInput): Promise<AnimalRecord> {
+  async create(
+    input: AnimalInput,
+    ownerAccountId: string,
+  ): Promise<AnimalRecord> {
     try {
       const animal = await this.prisma.animal.create({
         data: {
@@ -35,6 +38,7 @@ export class AnimalsService {
           name: this.normalizeName(input.name),
           sex: input.sex,
           birthDate: this.parseBirthDate(input.birthDate),
+          ownerAccountId,
         },
       });
       return this.toRecord(animal);

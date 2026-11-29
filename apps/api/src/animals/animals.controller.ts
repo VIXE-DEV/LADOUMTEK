@@ -6,6 +6,8 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -16,6 +18,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { AnimalRecord } from '@ladoumtek/shared';
+import { AccountRole } from '../generated/prisma/client';
+import { AuthenticatedRequest } from '../auth/auth.types';
+import { RequireRoles } from '../auth/require-roles.decorator';
+import { RolesGuard } from '../auth/roles.guard';
+import { SessionGuard } from '../auth/session.guard';
 import { AnimalsService } from './animals.service';
 import { CreateAnimalDto } from './dto/create-animal.dto';
 import { UpdateAnimalDto } from './dto/update-animal.dto';
@@ -43,8 +50,18 @@ export class AnimalsController {
   @ApiCreatedResponse({ description: 'Animal registered' })
   @ApiBadRequestResponse({ description: 'Invalid animal data' })
   @ApiConflictResponse({ description: 'Ear tag already exists' })
-  create(@Body() input: CreateAnimalDto): Promise<AnimalRecord> {
-    return this.animalsService.create(input);
+  @UseGuards(SessionGuard, RolesGuard)
+  @RequireRoles(
+    AccountRole.ADMIN_TECHNICAL,
+    AccountRole.ADMIN_LEVEL_1,
+    AccountRole.ADMIN_LEVEL_2,
+    AccountRole.ADMIN_LEVEL_3,
+  )
+  create(
+    @Body() input: CreateAnimalDto,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<AnimalRecord> {
+    return this.animalsService.create(input, request.authSession!.accountId!);
   }
 
   @Patch(':id')
@@ -52,6 +69,13 @@ export class AnimalsController {
   @ApiBadRequestResponse({ description: 'Invalid animal data or ID' })
   @ApiConflictResponse({ description: 'Ear tag already exists' })
   @ApiNotFoundResponse({ description: 'Animal not found' })
+  @UseGuards(SessionGuard, RolesGuard)
+  @RequireRoles(
+    AccountRole.ADMIN_TECHNICAL,
+    AccountRole.ADMIN_LEVEL_1,
+    AccountRole.ADMIN_LEVEL_2,
+    AccountRole.ADMIN_LEVEL_3,
+  )
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: UpdateAnimalDto,

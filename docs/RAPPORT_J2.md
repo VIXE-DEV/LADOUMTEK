@@ -1,5 +1,7 @@
 # Rapport J2 — registre des animaux
 
+> Rapport historique du registre animalier livré à `d351510`, avant le jalon J2 corrigé. L'état courant comptes/habilitations et ses validations sont consignés dans [RAPPORT_J2_COMPLETION.md](./RAPPORT_J2_COMPLETION.md).
+
 ## Périmètre livré
 
 Registre minimal accessible depuis l'administration et l'API : fiches avec numéro de boucle unique, sexe, nom facultatif et date de naissance facultative; consultation, création et modification. La migration est additive. La suppression, l'authentification, les flux de santé/reproduction/vente, les fonctions mobiles et les filtres avancés restent hors périmètre.

@@ -12,14 +12,156 @@ enum AnimalSex {
   MALE
 }
 
-model Animal {
-  id        String    @id @default(uuid()) @db.Uuid
-  earTag    String    @unique @map("ear_tag") @db.VarChar(64)
-  name      String?   @db.VarChar(120)
-  sex       AnimalSex
-  birthDate DateTime? @map("birth_date") @db.Date
-  createdAt DateTime  @default(now()) @map("created_at")
-  updatedAt DateTime  @updatedAt @map("updated_at")
+enum AccountStatus {
+  PENDING_EMAIL
+  ACTIVE
+  SUSPENDED
+}
 
+enum BreederStatus {
+  NON_BREEDER
+  PROFESSIONAL
+  AMATEUR
+}
+
+enum AccountRole {
+  USER_GENERIC
+  ADMIN_TECHNICAL
+  ADMIN_LEVEL_1
+  ADMIN_LEVEL_2
+  ADMIN_LEVEL_3
+  SHEEPFOLD_ADMIN
+  SHEEPFOLD_MANAGER
+  VETERINARIAN
+}
+
+enum SessionType {
+  GENERIC
+  SUBSCRIBER
+  ADMINISTRATOR
+}
+
+enum SessionClient {
+  WEB
+  MOBILE
+}
+
+enum PublicPostStatus {
+  PENDING
+  PUBLISHED
+  REJECTED
+}
+
+model Account {
+  id                              String              @id @default(uuid()) @db.Uuid
+  username                        String              @unique @db.VarChar(32)
+  passwordHash                    String              @map("password_hash")
+  name                            String              @db.VarChar(120)
+  firstNames                      String              @map("first_names") @db.VarChar(160)
+  address                         String              @db.VarChar(500)
+  phone                           String              @db.VarChar(32)
+  email                           String              @unique @db.VarChar(254)
+  professionalSituation           String              @map("professional_situation") @db.VarChar(120)
+  breederStatus                   BreederStatus       @map("breeder_status")
+  status                          AccountStatus       @default(PENDING_EMAIL)
+  emailVerifiedAt                 DateTime?           @map("email_verified_at")
+  emailVerificationFailedAttempts Int                 @default(0) @map("email_verification_failed_attempts")
+  emailVerificationLockedUntil    DateTime?           @map("email_verification_locked_until")
+  createdAt                       DateTime            @default(now()) @map("created_at")
+  updatedAt                       DateTime            @updatedAt @map("updated_at")
+  roles                           AccountRoleGrant[]
+  sessions                        AuthSession[]
+  emailVerifications              EmailVerification[]
+  animals                         Animal[]
+  posts                           PublicPost[]        @relation("PostAuthor")
+  moderatedPosts                  PublicPost[]        @relation("PostModerator")
+  assignedRoleGrants              AccountRoleGrant[]  @relation("RoleAssignedBy")
+
+  @@map("accounts")
+}
+
+model AccountRoleGrant {
+  id                  String      @id @default(uuid()) @db.Uuid
+  accountId           String      @map("account_id") @db.Uuid
+  role                AccountRole
+  scopeId             String?     @map("scope_id") @db.Uuid
+  assignedByAccountId String?     @map("assigned_by_account_id") @db.Uuid
+  createdAt           DateTime    @default(now()) @map("created_at")
+  account             Account     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  assignedBy          Account?    @relation("RoleAssignedBy", fields: [assignedByAccountId], references: [id], onDelete: SetNull)
+
+  @@unique([accountId, role, scopeId])
+  @@index([role, scopeId])
+  @@map("account_role_grants")
+}
+
+model AuthSession {
+  id             String        @id @default(uuid()) @db.Uuid
+  tokenHash      String        @unique @map("token_hash") @db.Char(64)
+  accountId      String?       @map("account_id") @db.Uuid
+  type           SessionType
+  client         SessionClient
+  createdAt      DateTime      @default(now()) @map("created_at")
+  lastActivityAt DateTime      @default(now()) @map("last_activity_at")
+  expiresAt      DateTime      @map("expires_at")
+  revokedAt      DateTime?     @map("revoked_at")
+  account        Account?      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, revokedAt])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model EmailVerification {
+  id         String    @id @default(uuid()) @db.Uuid
+  accountId  String    @map("account_id") @db.Uuid
+  codeHash   String    @map("code_hash") @db.Char(64)
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  account    Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, consumedAt, expiresAt])
+  @@map("email_verifications")
+}
+
+model LoginAttempt {
+  subjectHash    String    @id @map("subject_hash") @db.Char(64)
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("login_attempts")
+}
+
+model PublicPost {
+  id                 String           @id @default(uuid()) @db.Uuid
+  authorAccountId    String           @map("author_account_id") @db.Uuid
+  content            String           @db.VarChar(2000)
+  status             PublicPostStatus @default(PENDING)
+  moderatorAccountId String?          @map("moderator_account_id") @db.Uuid
+  moderatedAt        DateTime?        @map("moderated_at")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  author             Account          @relation("PostAuthor", fields: [authorAccountId], references: [id], onDelete: Restrict)
+  moderator          Account?         @relation("PostModerator", fields: [moderatorAccountId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("public_posts")
+}
+
+model Animal {
+  id             String    @id @default(uuid()) @db.Uuid
+  earTag         String    @unique @map("ear_tag") @db.VarChar(64)
+  name           String?   @db.VarChar(120)
+  sex            AnimalSex
+  birthDate      DateTime? @map("birth_date") @db.Date
+  ownerAccountId String?   @map("owner_account_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  ownerAccount   Account?  @relation(fields: [ownerAccountId], references: [id], onDelete: SetNull)
+
+  @@index([ownerAccountId])
   @@map("animals")
 }

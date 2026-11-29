@@ -7,7 +7,10 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api', { exclude: ['health'] });
   app.enableCors({
-    origin: process.env.ADMIN_ORIGIN ?? 'http://localhost:3000',
+    origin: (process.env.ADMIN_ORIGIN ?? 'http://localhost:3000')
+      .split(',')
+      .map((origin) => origin.trim()),
+    credentials: true,
   });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 

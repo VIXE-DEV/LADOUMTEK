@@ -2,6 +2,19 @@
 
 Les changements notables du projet sont documentés dans ce fichier.
 
+## [0.3.0] - 2026-11-30
+
+### Ajoute
+
+- J2 corrigé : inscription complète, vérification email, connexion et sessions révocables.
+- Profils générique, administrateur technique et niveaux 1 à 3; gestion technique des comptes et habilitations.
+- Contrôles d'autorisation sur les écritures animales et endpoints de modération.
+- Sessions web par cookie HttpOnly avec timeout d'inactivité; sessions mobiles SecureStore, verrou local et expiration serveur.
+- Rattachement des fiches animales existantes à l'administrateur initial via la commande de provisionnement.
+- Fil public textuel soumis à modération.
+- Interfaces d'inscription/connexion/fil et app mobile avec verrouillage local.
+- Migration Prisma, tests d'API et test PostgreSQL isolé pour les flux d'authentification.
+
 ## [0.2.0] - 2026-11-29
 
 ### Ajoute
