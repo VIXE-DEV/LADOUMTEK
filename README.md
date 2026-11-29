@@ -42,6 +42,17 @@ Monorepo TypeScript pour la gestion de bergerie et d'elevage. Le socle J1 compre
 
    L'API est disponible sur `http://localhost:3001`; son controle de sante est sur `/health` et sa documentation OpenAPI sur `/api/docs`. L'admin est sur `http://localhost:3000`. Expo affiche les instructions de connexion pour le simulateur/appareil.
 
+## Fonctionnalités J2
+
+L'administration propose un registre des animaux sur `/animals` : consultation, création et modification d'une fiche. Chaque fiche comporte un numéro de boucle unique, le sexe, et, facultativement, un nom et une date de naissance. Les fiches ne peuvent pas encore être supprimées.
+
+L'API expose :
+
+- `GET /api/animals` et `GET /api/animals/:id`
+- `POST /api/animals` et `PATCH /api/animals/:id`
+
+La page admin utilise `NEXT_PUBLIC_API_URL` (défaut `http://localhost:3001`). L'API accepte l'origine `http://localhost:3000` par défaut; configurer `ADMIN_ORIGIN` si l'admin est servi depuis une autre origine. Ces écrans J2 ne comportent pas encore d'authentification.
+
 ## Qualite
 
 ```sh
@@ -51,7 +62,7 @@ npm run typecheck
 npm run format:check
 ```
 
-Le rapport des validations effectuees pour J1 se trouve dans [docs/RAPPORT_J1.md](docs/RAPPORT_J1.md). Les decisions de portee et de configuration sont dans [DECISIONS.md](DECISIONS.md); le suivi des exigences se trouve dans [docs/TRACABILITE.md](docs/TRACABILITE.md).
+Les rapports des validations se trouvent dans [docs/RAPPORT_J1.md](docs/RAPPORT_J1.md) et [docs/RAPPORT_J2.md](docs/RAPPORT_J2.md). Les decisions de portee et de configuration sont dans [DECISIONS.md](DECISIONS.md); le suivi des exigences se trouve dans [docs/TRACABILITE.md](docs/TRACABILITE.md).
 
 ## Structure
 
@@ -65,4 +76,4 @@ packages/
 docs/
 ```
 
-J1 etablit le socle technique uniquement. Aucun flux metier de J2 n'est inclus.
+J1 etablit le socle technique; le registre animalier constitue le premier flux métier J2. Les fonctions de santé, reproduction, vente et le client mobile restent hors périmètre.
