@@ -74,6 +74,27 @@ export class AuthService {
     private readonly emailService: EmailService,
   ) {}
 
+  private permissionProfileCodeForRole(role: AccountRole): string | null {
+    switch (role) {
+      case AccountRole.ADMIN_TECHNICAL:
+        return 'ADMIN_TECHNICAL';
+      case AccountRole.ADMIN_LEVEL_1:
+        return 'ADMIN_LEVEL_1';
+      case AccountRole.ADMIN_LEVEL_2:
+        return 'ADMIN_LEVEL_2';
+      case AccountRole.ADMIN_LEVEL_3:
+        return 'ADMIN_LEVEL_3';
+      case AccountRole.SHEEPFOLD_ADMIN:
+        return 'SHEEPFOLD_ADMIN';
+      case AccountRole.SHEEPFOLD_MANAGER:
+        return 'SHEEPFOLD_MANAGER';
+      case AccountRole.VETERINARIAN:
+        return 'VETERINARIAN';
+      default:
+        return 'USER_GENERIC';
+    }
+  }
+
   async register(input: RegisterAccountInput): Promise<{ message: string }> {
     const username = this.normalizeUsername(input.username);
     const email = input.email.trim().toLowerCase();
@@ -540,12 +561,31 @@ export class AuthService {
       throw new NotFoundException('Compte introuvable.');
     }
     try {
-      await this.prisma.accountRoleGrant.create({
-        data: {
-          accountId,
-          role,
-          assignedByAccountId: actorAccountId,
-        },
+      await this.prisma.$transaction(async (transaction) => {
+        await transaction.accountRoleGrant.create({
+          data: {
+            accountId,
+            role,
+            assignedByAccountId: actorAccountId,
+          },
+        });
+        const profileCode = this.permissionProfileCodeForRole(role);
+        if (profileCode) {
+          const profile = await transaction.permissionProfile.findUnique({
+            where: { code: profileCode as never },
+            select: { id: true },
+          });
+          if (profile) {
+            await transaction.accountPermissionProfile.create({
+              data: {
+                accountId,
+                profileId: profile.id,
+                scope: 'GLOBAL',
+                assignedByAccountId: actorAccountId,
+              },
+            });
+          }
+        }
       });
     } catch (error) {
       if (

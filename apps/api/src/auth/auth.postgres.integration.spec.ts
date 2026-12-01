@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import {
   AccountRole,
@@ -65,17 +65,32 @@ describeWithDatabase('J2 PostgreSQL auth integration', () => {
       data: { earTag: legacyEarTag, sex: 'FEMALE' },
     });
 
-    const admin = await authService.provisionTechnicalAdmin({
-      username: adminUsername,
-      password: '123456',
-      name: 'Test',
-      firstNames: 'Admin',
-      address: 'Local test',
-      phone: '+10000000000',
-      email: `${adminUsername}@example.test`,
-      professionalSituation: 'Test',
-      breederStatus: BreederStatus.NON_BREEDER,
-    });
+    const admin = await authService
+      .provisionTechnicalAdmin({
+        username: adminUsername,
+        password: '123456',
+        name: 'Test',
+        firstNames: 'Admin',
+        address: 'Local test',
+        phone: '+10000000000',
+        email: `${adminUsername}@example.test`,
+        professionalSituation: 'Test',
+        breederStatus: BreederStatus.NON_BREEDER,
+      })
+      .catch(async (error: unknown) => {
+        if (error instanceof ConflictException) {
+          const existing = await prisma.account.findFirst({
+            where: {
+              roles: {
+                some: { role: AccountRole.ADMIN_TECHNICAL, scopeId: null },
+              },
+            },
+            select: { id: true },
+          });
+          if (existing) return { accountId: existing.id };
+        }
+        throw error;
+      });
     expect(admin.accountId).toBeTruthy();
     expect(
       await prisma.accountRoleGrant.findFirst({

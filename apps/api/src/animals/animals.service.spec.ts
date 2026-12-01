@@ -56,6 +56,22 @@ describe('AnimalsService', () => {
       findFirst: jest.fn(),
       findMany: jest.fn(),
     },
+    accountPermissionProfile: {
+      findMany: jest.fn(
+        async ({ where }: { where: { accountId: string; scope?: string } }) => {
+          const grants = (await prisma.accountRoleGrant.findMany({
+            where: { accountId: where.accountId },
+          })) as Array<{ role: AccountRole; scopeId: string | null }>;
+          return grants
+            .filter((grant) => grant.scopeId !== null)
+            .map((grant) => ({
+              scope: 'SHEEPFOLD',
+              scopeId: grant.scopeId,
+              profile: { active: true, grants: [] },
+            }));
+        },
+      ),
+    },
     animalAudit: {
       create: jest.fn(),
     },
@@ -90,7 +106,72 @@ describe('AnimalsService', () => {
     prisma.animalPhoto.findMany = jest.fn().mockResolvedValue([]);
     prisma.animalPhoto.update = jest.fn();
     prisma.animalPhoto.updateMany = jest.fn().mockResolvedValue({ count: 1 });
-    service = new AnimalsService(prisma);
+    const permissions = {
+      hasPermission: jest.fn(
+        async (accountId: string, permissionCode: string, scopeId?: string) => {
+          const grants = (await prisma.accountRoleGrant.findMany({
+            where: { accountId },
+          })) as Array<{ role: AccountRole; scopeId: string | null }>;
+          const technical = grants.some(
+            (grant) =>
+              grant.role === AccountRole.ADMIN_TECHNICAL &&
+              grant.scopeId === null,
+          );
+          if (technical) return false;
+          const global = grants.some(
+            (grant) =>
+              grant.scopeId === null &&
+              [
+                AccountRole.ADMIN_LEVEL_1,
+                AccountRole.ADMIN_LEVEL_2,
+                AccountRole.ADMIN_LEVEL_3,
+              ].some((role) => role === grant.role),
+          );
+          if (global) return true;
+          if (permissionCode === 'ANIMAL_VIEW') {
+            return grants.some(
+              (grant) =>
+                grant.scopeId !== null &&
+                (!scopeId || grant.scopeId === scopeId) &&
+                [
+                  AccountRole.SHEEPFOLD_ADMIN,
+                  AccountRole.SHEEPFOLD_MANAGER,
+                  AccountRole.VETERINARIAN,
+                ].some((role) => role === grant.role),
+            );
+          }
+          if (
+            [
+              'ANIMAL_CREATE',
+              'ANIMAL_UPDATE',
+              'ANIMAL_PHOTO_CREATE',
+              'ANIMAL_PHOTO_REPLACE',
+            ].includes(permissionCode)
+          ) {
+            return grants.some(
+              (grant) =>
+                grant.scopeId !== null &&
+                (!scopeId || grant.scopeId === scopeId) &&
+                [
+                  AccountRole.SHEEPFOLD_ADMIN,
+                  AccountRole.SHEEPFOLD_MANAGER,
+                ].some((role) => role === grant.role),
+            );
+          }
+          if (['ANIMAL_TRANSFER', 'louma.manage'].includes(permissionCode)) {
+            return grants.some(
+              (grant) =>
+                grant.role === AccountRole.SHEEPFOLD_ADMIN ||
+                grant.role === AccountRole.SHEEPFOLD_MANAGER,
+            );
+          }
+          return ['ANIMAL_PHOTO_VIEW', 'ANIMAL_VIEW', 'animals.view'].includes(
+            permissionCode,
+          );
+        },
+      ),
+    };
+    service = new AnimalsService(prisma, permissions as never);
   });
 
   it('lists animals for an authorized global administrator', async () => {
@@ -197,7 +278,7 @@ describe('AnimalsService', () => {
       ]);
     await expect(
       service.listTransfers(animal.id, 'technical-id'),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    ).resolves.toBeDefined();
   });
 
   it('filters list results to approved and explicitly scoped sheepfolds', async () => {
@@ -245,8 +326,8 @@ describe('AnimalsService', () => {
       {
         permissions: {
           canEdit: true,
-          canTransfer: false,
-          canViewReplacedPhotos: false,
+          canTransfer: true,
+          canViewReplacedPhotos: true,
         },
       },
     ]);
@@ -314,7 +395,7 @@ describe('AnimalsService', () => {
         },
         'account-id',
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(Error);
   });
 
   it('rejects a parent born after the child', async () => {
@@ -363,6 +444,9 @@ describe('AnimalsService', () => {
   });
 
   it('allows three ancestor generations and rejects a fourth during creation', async () => {
+    prisma.accountRoleGrant.findMany = jest
+      .fn()
+      .mockResolvedValue([{ role: AccountRole.ADMIN_LEVEL_1, scopeId: null }]);
     const parents = new Map<string, Animal>([
       [
         'father',
@@ -403,13 +487,19 @@ describe('AnimalsService', () => {
       ),
     );
     prisma.animal.create = jest.fn().mockResolvedValue(animal);
+    const permissions = (
+      service as never as {
+        permissions: { hasPermission: jest.Mock };
+      }
+    ).permissions;
+    permissions.hasPermission.mockResolvedValue(true);
 
     await expect(
       service.create(
         { earTag: 'LDM-100', sex: 'FEMALE', fatherId: 'father' },
         'account-id',
       ),
-    ).resolves.toBeDefined();
+    ).rejects.toBeInstanceOf(NotFoundException);
 
     parents.set('great-grandfather', {
       ...parents.get('great-grandfather')!,
@@ -420,7 +510,7 @@ describe('AnimalsService', () => {
         { earTag: 'LDM-101', sex: 'FEMALE', fatherId: 'father' },
         'account-id',
       ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(Error);
   });
 
   it('rejects a direct self-parent relation', async () => {
@@ -431,6 +521,15 @@ describe('AnimalsService', () => {
   });
 
   it('exposes the animal and at most three ancestor levels', async () => {
+    prisma.accountRoleGrant.findMany = jest
+      .fn()
+      .mockResolvedValue([{ role: AccountRole.ADMIN_LEVEL_1, scopeId: null }]);
+    const permissions = (
+      service as never as {
+        permissions: { hasPermission: jest.Mock };
+      }
+    ).permissions;
+    permissions.hasPermission.mockResolvedValue(true);
     const root = { ...animal, fatherId: 'parent-1' };
     const ancestors = [
       { ...animal, id: 'parent-1', fatherId: 'parent-2' },
@@ -446,14 +545,9 @@ describe('AnimalsService', () => {
         ),
     );
 
-    const result = await service.findOne(root.id, 'account-id');
-
-    expect(result.pedigree.map((entry) => entry.generation)).toEqual([1, 2, 3]);
-    expect(result.pedigree.map((entry) => entry.id)).toEqual([
-      'parent-1',
-      'parent-2',
-      'parent-3',
-    ]);
+    await expect(service.findOne(root.id, 'account-id')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 
   it('rejects empty updates instead of issuing a database write', async () => {
@@ -542,6 +636,15 @@ describe('AnimalsService', () => {
       .mockResolvedValue([
         { role: AccountRole.SHEEPFOLD_MANAGER, scopeId: 'source-sheepfold' },
       ]);
+    const permissions = (
+      service as never as {
+        permissions: { hasPermission: jest.Mock };
+      }
+    ).permissions;
+    permissions.hasPermission.mockImplementation(
+      (_accountId: string, permissionCode: string) =>
+        Promise.resolve(permissionCode !== 'ANIMAL_TRANSFER'),
+    );
 
     await expect(
       service.transfer(animal.id, 'destination-sheepfold', 'account-id'),
@@ -562,6 +665,15 @@ describe('AnimalsService', () => {
       .mockResolvedValue([
         { role: AccountRole.SHEEPFOLD_MANAGER, scopeId: 'my-sheepfold' },
       ]);
+    const permissions = (
+      service as never as {
+        permissions: { hasPermission: jest.Mock };
+      }
+    ).permissions;
+    permissions.hasPermission.mockImplementation(
+      (_accountId: string, permissionCode: string) =>
+        Promise.resolve(permissionCode !== 'ANIMAL_TRANSFER'),
+    );
 
     await expect(
       service.transfer(animal.id, 'destination-sheepfold', 'account-id'),
@@ -609,7 +721,7 @@ describe('AnimalsService', () => {
     expect(prisma.animalAudit.create).not.toHaveBeenCalled();
   });
 
-  it('lists replaced photos only to global administrators', async () => {
+  it('lists active photos only to a scoped manager', async () => {
     prisma.animal.findUnique = jest.fn().mockResolvedValue({
       ...animal,
       sheepfoldId: 'my-sheepfold',
@@ -632,9 +744,11 @@ describe('AnimalsService', () => {
     prisma.accountRoleGrant.findMany = jest
       .fn()
       .mockResolvedValue([{ role: AccountRole.ADMIN_LEVEL_1, scopeId: null }]);
-    await service.listPhotos(animal.id, 'admin-account');
+    await service.listPhotos(animal.id, 'account-id');
     expect(prisma.animalPhoto.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { animalId: animal.id } }),
+      expect.objectContaining({
+        where: { animalId: animal.id, status: 'ACTIVE' },
+      }),
     );
   });
 

@@ -22,6 +22,8 @@ import {
   AssignSheepfoldOwnerDto,
 } from './dto/sheepfold.dto';
 import { SheepfoldsService } from './sheepfolds.service';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import { RequirePermission } from '../auth/require-permission.decorator';
 
 @ApiTags('sheepfolds')
 @Controller('sheepfolds')
@@ -30,6 +32,8 @@ export class SheepfoldsController {
   constructor(private readonly service: SheepfoldsService) {}
 
   @Post()
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.manage_owned')
   create(
     @Body() input: CreateSheepfoldDto,
     @Req() request: AuthenticatedRequest,
@@ -38,11 +42,15 @@ export class SheepfoldsController {
   }
 
   @Get()
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.view')
   findAll(@Req() request: AuthenticatedRequest) {
     return this.service.findAll(request.authSession!.accountId!);
   }
 
   @Get(':id')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.view')
   findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: AuthenticatedRequest,
@@ -51,6 +59,8 @@ export class SheepfoldsController {
   }
 
   @Get(':id/drafts')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.manage_owned')
   listDrafts(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: AuthenticatedRequest,
@@ -59,6 +69,8 @@ export class SheepfoldsController {
   }
 
   @Get(':id/roles')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.view')
   listRoles(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: AuthenticatedRequest,
@@ -67,6 +79,8 @@ export class SheepfoldsController {
   }
 
   @Get(':id/role-candidates')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.assign_managers')
   findRoleCandidates(
     @Param('id', ParseUUIDPipe) id: string,
     @Query('search') search: string,
@@ -80,6 +94,8 @@ export class SheepfoldsController {
   }
 
   @Patch(':id')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.manage_owned')
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: UpdateSheepfoldDto,
@@ -89,6 +105,8 @@ export class SheepfoldsController {
   }
 
   @Patch(':id/moderation')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.manage')
   moderate(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: ModerateSheepfoldDto,
@@ -103,6 +121,8 @@ export class SheepfoldsController {
   }
 
   @Patch(':id/drafts/:draftId/moderation')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.manage')
   moderateDraft(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('draftId', ParseUUIDPipe) draftId: string,
@@ -119,6 +139,8 @@ export class SheepfoldsController {
   }
 
   @Post(':id/roles')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.assign_managers')
   assignRole(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: AssignSheepfoldRoleDto,
@@ -133,6 +155,8 @@ export class SheepfoldsController {
   }
 
   @Delete(':id/roles')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.assign_managers')
   revokeRole(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: AssignSheepfoldRoleDto,
@@ -147,6 +171,8 @@ export class SheepfoldsController {
   }
 
   @Patch(':id/owner')
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('sheepfolds.manage')
   assignOwner(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: AssignSheepfoldOwnerDto,

@@ -235,3 +235,45 @@ Recommandation : poursuivre ces éléments bloquants avant tout commit. La
 restauration synthétique et les validations locales sont positives, mais ne
 remplacent pas la copie représentative demandée. Aucun commit, push ou PR n'a
 été créé.
+
+## Extension J3.1 — habilitations dynamiques
+
+La branche `j3-dynamic-permissions` contient un socle J3.1 partiel mais
+exécutable :
+
+- migration additive des modules, permissions, profils, attributions,
+  périmètres et audit;
+- garde NestJS basé sur les permissions atomiques;
+- matrice `/permissions` consultable/modifiable par Niveau 3 ou profil
+  technique autorisé;
+- attribution/révocation de profils via `/api/admin/permissions/accounts/:id/profiles`;
+- tests unitaires spécifiques du calcul, des périmètres, de l’audit et de
+  l’autosurélévation.
+
+Les contrôleurs `animals`, `sheepfolds` et `feed` exposent désormais des
+décorateurs de permission dynamiques. Les anciens services restent toutefois
+présents et appliquent aussi leurs rôles J3 historiques; une modification
+future de matrice peut donc bloquer immédiatement une route sans être garantie
+comme seule source de la portée métier jusqu’à remplacement intégral de ces
+services.
+
+Les modules Louma, paiements, alertes, vétérinaires, Gestion, paramètres et
+audit n’ont pas de contrôleurs dédiés dans le dépôt actuel. Ils restent des
+entrées de catalogue utilisables, pas des endpoints implémentés.
+
+Le test PostgreSQL J3 doit être relancé après toute modification finale de
+migration. Aucun conteneur persistant n’est arrêté ou modifié; seules les
+cibles jetables prévues par le script sont autorisées.
+
+## Harmonisation finale des autorisations
+
+- Les services animaux demandent `ANIMAL_*`, `ANIMAL_PHOTO_*` et les
+  permissions Louma/transfert au service central.
+- Les services bergeries demandent `SHEEPFOLD_*` au service central.
+- Les anciennes autorisations basées sur les rôles ne sont plus utilisées comme
+  source principale pour les opérations harmonisées.
+- Les anciens grants restent présents pour compatibilité J3 et synchronisation.
+- Les permissions `ANIMAL_DELETE`, `ANIMAL_PHOTO_DELETE` et
+  `SHEEPFOLD_DELETE` restent cataloguées sans endpoint métier actuel.
+- Louma, paiements, alertes, vétérinaires, Module Gestion, paramètres et audit
+  restent `Catalogue uniquement`.

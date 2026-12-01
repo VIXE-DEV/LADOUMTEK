@@ -38,6 +38,8 @@ import {
 import { CreateAnimalDto } from './dto/create-animal.dto';
 import { TransferAnimalDto } from './dto/transfer-animal.dto';
 import { UpdateAnimalDto } from './dto/update-animal.dto';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import { RequirePermission } from '../auth/require-permission.decorator';
 
 @ApiTags('animals')
 @Controller('animals')
@@ -46,7 +48,8 @@ export class AnimalsController {
 
   @Get()
   @ApiOperation({ summary: 'List registered animals' })
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.view')
   findAll(@Req() request: AuthenticatedRequest): Promise<AnimalRecord[]> {
     return this.animalsService.findAll(request.authSession!.accountId);
   }
@@ -54,7 +57,8 @@ export class AnimalsController {
   @Get(':id')
   @ApiOperation({ summary: 'Get an animal by ID' })
   @ApiNotFoundResponse({ description: 'Animal not found' })
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.view')
   findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: AuthenticatedRequest,
@@ -67,7 +71,8 @@ export class AnimalsController {
   @ApiCreatedResponse({ description: 'Animal registered' })
   @ApiBadRequestResponse({ description: 'Invalid animal data' })
   @ApiConflictResponse({ description: 'Ear tag already exists' })
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.manage_owned')
   create(
     @Body() input: CreateAnimalDto,
     @Req() request: AuthenticatedRequest,
@@ -80,7 +85,8 @@ export class AnimalsController {
   @ApiBadRequestResponse({ description: 'Invalid animal data or ID' })
   @ApiConflictResponse({ description: 'Ear tag already exists' })
   @ApiNotFoundResponse({ description: 'Animal not found' })
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.manage_owned')
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: UpdateAnimalDto,
@@ -94,7 +100,8 @@ export class AnimalsController {
   }
 
   @Post(':id/transfers')
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('louma.manage')
   transfer(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() input: TransferAnimalDto,
@@ -108,7 +115,8 @@ export class AnimalsController {
   }
 
   @Get(':id/transfers')
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('louma.view')
   listTransfers(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: AuthenticatedRequest,
@@ -120,7 +128,8 @@ export class AnimalsController {
   }
 
   @Get(':id/photos')
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.view')
   listPhotos(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: AuthenticatedRequest,
@@ -132,7 +141,8 @@ export class AnimalsController {
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }),
   )
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.manage_owned')
   uploadPhoto(
     @Param('id', ParseUUIDPipe) id: string,
     @UploadedFile() file: Express.Multer.File,
@@ -150,7 +160,8 @@ export class AnimalsController {
   }
 
   @Patch(':id/photos/:photoId')
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.manage_owned')
   updatePhoto(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('photoId', ParseUUIDPipe) photoId: string,
@@ -168,7 +179,8 @@ export class AnimalsController {
 
   @Get(':id/photos/:photoId/file')
   @Header('Cache-Control', 'private, no-store')
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('animals.view')
   async getPhotoFile(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('photoId', ParseUUIDPipe) photoId: string,

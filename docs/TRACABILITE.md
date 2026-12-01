@@ -68,6 +68,38 @@ est détaillé dans la section suivante.
 | Plan de retour arrière                                                     | `docs/RAPPORT_J3.md`                                                                                                                                                                           | Documenté; aucun script inverse, retour J2 par restauration complète pré-J3 de la base et des fichiers                                                     |
 | Rapport des validations                                                    | `docs/RAPPORT_J3.md`                                                                                                                                                                           | Livré; commandes réellement exécutées, preuves, limites, états partiels et procédure de reprise consignés                                                  |
 
+## Traçabilité J3.1 — habilitations dynamiques
+
+| Exigence J3.1                    | Fichiers principaux                                                                                                                                                                                       | État                                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Catalogue central atomique       | `apps/api/prisma/schema.prisma`, `apps/api/prisma/migrations/20261201150000_dynamic_permissions_j31/migration.sql`, `apps/api/src/auth/permission.service.ts`                                             | Livré: modules, permissions, profils, attributions et périmètres persistés                  |
+| Garde central de permissions     | `apps/api/src/auth/permissions.guard.ts`, `apps/api/src/auth/require-permission.decorator.ts`, `apps/api/src/auth/permission.service.ts`                                                                  | Livré côté API pour les contrôleurs animaux, bergeries, fil et administration               |
+| Matrice dynamique                | `apps/admin/src/app/permissions/page.tsx`, `apps/api/src/auth/permissions.controller.ts`                                                                                                                  | Livré avec filtres, cases, confirmation, motif et historique                                |
+| Attribution/révocation dynamique | `apps/admin/src/app/accounts/page.tsx`, `apps/api/src/auth/permissions.controller.ts`, `apps/api/src/auth/dto/assign-permission-profile.dto.ts`, `apps/api/src/auth/dto/revoke-permission-profile.dto.ts` | Livré côté API avec périmètre et audit; interface expose l’attribution sans s’y limiter     |
+| Hiérarchie et autosurélévation   | `apps/api/src/auth/permission.service.ts`, `apps/api/src/auth/permission.service.spec.ts`                                                                                                                 | Livré dans le noyau testé; les anciens contrôleurs doivent encore être migrés vers ce noyau |
+| Audit des modifications          | `apps/api/prisma/schema.prisma`, migration J3.1                                                                                                                                                           | Livré pour la matrice et les attributions/révocations; format étendu                        |
+| Nouvelle permission déclarative  | `PermissionService.registerCatalogModule()`                                                                                                                                                               | Livré comme mécanisme; une nouvelle permission reste non attribuée                          |
+| PostgreSQL J3.1                  | migration J3.1 et script J3 existant                                                                                                                                                                      | Vérifié synthétiquement; reproduction représentative en base réelle encore requise          |
+
+### Harmonisation J3.1 — moutons et bergeries
+
+- `ANIMAL_VIEW`, `ANIMAL_CREATE`, `ANIMAL_UPDATE`, `ANIMAL_DELETE`,
+  `ANIMAL_TRANSFER`, `ANIMAL_PHOTO_VIEW`, `ANIMAL_PHOTO_CREATE`,
+  `ANIMAL_PHOTO_REPLACE` et `ANIMAL_PHOTO_DELETE` sont cataloguées.
+- `SHEEPFOLD_VIEW`, `SHEEPFOLD_CREATE`, `SHEEPFOLD_UPDATE`,
+  `SHEEPFOLD_DELETE`, `SHEEPFOLD_MEMBER_MANAGE` et
+  `SHEEPFOLD_MODERATE` sont cataloguées.
+- Les services animaux/bergeries demandent ces permissions au service central;
+  propriété, statut, upload et filiation restent des conditions métier.
+- Aucun endpoint de suppression mouton/bergerie/photo n’est actuellement
+  exposé. Les permissions DELETE sont donc cataloguées mais non appliquées
+  à un endpoint jusqu’à validation fonctionnelle.
+
+Contrôleurs présents mais encore hérités:
+
+- Contrôleurs métier Louma, paiements, alertes, vétérinaires, module Gestion, paramètres et audit: aucun contrôleur métier dédié n’existe dans `apps/api/src` actuellement.
+- Les services animaux/bergeries utilisent encore en partie les anciens rôles J3; ils ne doivent pas être déclarés complètement migrés jusqu’à remplacement intégral de ces règles internes par `PermissionService`.
+
 ## Fichiers de configuration racine
 
 - `package.json` : workspaces npm et commandes qualité.

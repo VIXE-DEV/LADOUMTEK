@@ -13,7 +13,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  AccountRole,
   Animal,
   AnimalPhotoStatus,
   Prisma,
@@ -26,21 +25,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import sharp, { type Metadata } from 'sharp';
 import { isUUID } from 'class-validator';
-
-const GLOBAL_ADMIN_ROLES = new Set<AccountRole>([
-  AccountRole.ADMIN_LEVEL_1,
-  AccountRole.ADMIN_LEVEL_2,
-  AccountRole.ADMIN_LEVEL_3,
-]);
-const SHEEPFOLD_READ_ROLES = new Set<AccountRole>([
-  AccountRole.SHEEPFOLD_ADMIN,
-  AccountRole.SHEEPFOLD_MANAGER,
-  AccountRole.VETERINARIAN,
-]);
-const SHEEPFOLD_WRITE_ROLES = new Set<AccountRole>([
-  AccountRole.SHEEPFOLD_ADMIN,
-  AccountRole.SHEEPFOLD_MANAGER,
-]);
+import { PermissionService } from '../auth/permission.service';
 
 type AnimalWithSheepfold = Animal & {
   sheepfold?: { status: SheepfoldStatus; ownerAccountId: string } | null;
@@ -48,27 +33,42 @@ type AnimalWithSheepfold = Animal & {
 
 @Injectable()
 export class AnimalsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly permissions: PermissionService,
+  ) {}
 
   async findAll(accountId: string | null): Promise<AnimalRecord[]> {
     if (!accountId) {
       throw new ForbiddenException('Un compte actif est requis.');
     }
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    if (this.hasTechnicalAdminRole(grants)) {
+    const globalAdmin = await this.permissions.hasPermission(
+      accountId,
+      'animals.manage',
+    );
+    const canView = await this.permissions.hasPermission(
+      accountId,
+      'ANIMAL_VIEW',
+    );
+    if (!canView) {
       throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
+        'Habilitation insuffisante pour voir les moutons.',
       );
     }
-    const globalAdmin = this.hasGlobalAdminRole(grants);
-    const scopedIds = grants
-      .filter(
-        (grant) =>
-          grant.scopeId !== null && SHEEPFOLD_READ_ROLES.has(grant.role),
-      )
-      .map((grant) => grant.scopeId!);
+    const scopedAssignments =
+      await this.prisma.accountPermissionProfile.findMany({
+        where: {
+          accountId,
+          active: true,
+          scope: 'SHEEPFOLD',
+          scopeId: { not: null },
+          profile: { active: true },
+        },
+        select: { scopeId: true },
+      });
+    const scopedIds = scopedAssignments
+      .map((assignment) => assignment.scopeId)
+      .filter((scopeId): scopeId is string => scopeId !== null);
     const animals = await this.prisma.animal.findMany({
       include: { sheepfold: true },
       where: globalAdmin
@@ -85,15 +85,6 @@ export class AnimalsService {
     });
     return Promise.all(
       animals.map((animal) => this.toRecordWithPedigree(animal, accountId)),
-    );
-  }
-
-  private hasTechnicalAdminRole(
-    grants: Array<{ role: AccountRole; scopeId: string | null }>,
-  ): boolean {
-    return grants.some(
-      (grant) =>
-        grant.role === AccountRole.ADMIN_TECHNICAL && grant.scopeId === null,
     );
   }
 
@@ -248,16 +239,23 @@ export class AnimalsService {
           });
           if (!animal) throw new NotFoundException('Animal introuvable.');
 
-          const grants = await tx.accountRoleGrant.findMany({
-            where: { accountId },
-          });
-          if (this.hasTechnicalAdminRole(grants)) {
+          if (
+            !(await this.permissions.hasPermission(
+              accountId,
+              'ANIMAL_TRANSFER',
+              animal.sheepfoldId ?? undefined,
+            ))
+          ) {
             throw new ForbiddenException(
-              'Le rôle administrateur technique ne donne pas accès aux données métier.',
+              'Habilitation insuffisante pour transférer un animal.',
             );
           }
           const isOwner = animal.sheepfold?.ownerAccountId === accountId;
-          if (!isOwner && !this.hasGlobalAdminRole(grants)) {
+          const globalTransfer = await this.permissions.hasPermission(
+            accountId,
+            'animals.manage',
+          );
+          if (!isOwner && !globalTransfer) {
             throw new ForbiddenException(
               'Seul le propriétaire ou un administrateur niveau 1 peut transférer un animal.',
             );
@@ -327,6 +325,22 @@ export class AnimalsService {
     animalId: string,
     accountId: string,
   ): Promise<AnimalPhotoRecord[]> {
+    if (
+      !(await this.permissions.hasPermission(
+        accountId,
+        'ANIMAL_PHOTO_VIEW',
+        (
+          await this.prisma.animal.findUnique({
+            where: { id: animalId },
+            select: { sheepfoldId: true },
+          })
+        )?.sheepfoldId ?? undefined,
+      ))
+    ) {
+      throw new ForbiddenException(
+        'Habilitation insuffisante pour voir les photos.',
+      );
+    }
     const animal = await this.prisma.animal.findUnique({
       where: { id: animalId },
       include: { sheepfold: true },
@@ -334,15 +348,10 @@ export class AnimalsService {
     if (!animal || !(await this.canReadAnimal(animal, accountId))) {
       throw new NotFoundException('Animal not found.');
     }
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
     const photos = await this.prisma.animalPhoto.findMany({
       where: {
         animalId,
-        ...(!this.hasGlobalAdminRole(grants)
-          ? { status: AnimalPhotoStatus.ACTIVE }
-          : {}),
+        status: AnimalPhotoStatus.ACTIVE,
       },
       orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
     });
@@ -358,6 +367,24 @@ export class AnimalsService {
     replacePhotoId?: string,
   ): Promise<AnimalPhotoRecord> {
     await this.requireAnimalEditAccess(animalId, accountId);
+    const animal = await this.prisma.animal.findUnique({
+      where: { id: animalId },
+      select: { sheepfoldId: true },
+    });
+    const photoPermission = replacePhotoId
+      ? 'ANIMAL_PHOTO_REPLACE'
+      : 'ANIMAL_PHOTO_CREATE';
+    if (
+      !(await this.permissions.hasPermission(
+        accountId,
+        photoPermission,
+        animal?.sheepfoldId ?? undefined,
+      ))
+    ) {
+      throw new ForbiddenException(
+        'Habilitation insuffisante pour gérer les photos.',
+      );
+    }
     if (!file) throw new BadRequestException('A photo file is required.');
     if (file.size > 5 * 1024 * 1024) {
       throw new BadRequestException('The photo exceeds 5 MB.');
@@ -497,6 +524,21 @@ export class AnimalsService {
     caption?: string,
     isPrimary?: boolean,
   ): Promise<AnimalPhotoRecord> {
+    const animalScope = await this.prisma.animal.findUnique({
+      where: { id: animalId },
+      select: { sheepfoldId: true },
+    });
+    if (
+      !(await this.permissions.hasPermission(
+        accountId,
+        'ANIMAL_PHOTO_REPLACE',
+        animalScope?.sheepfoldId ?? undefined,
+      ))
+    ) {
+      throw new ForbiddenException(
+        'Habilitation insuffisante pour modifier les photos.',
+      );
+    }
     await this.requireAnimalEditAccess(animalId, accountId);
     const photo = await this.prisma.animalPhoto.findFirst({
       where: { id: photoId, animalId, status: AnimalPhotoStatus.ACTIVE },
@@ -538,10 +580,10 @@ export class AnimalsService {
         },
       });
     });
-    const animal = await this.prisma.animal.findUniqueOrThrow({
+    const animalRecord = await this.prisma.animal.findUniqueOrThrow({
       where: { id: animalId },
     });
-    return this.toPhotoRecord(updated, animal);
+    return this.toPhotoRecord(updated, animalRecord);
   }
 
   async getPhotoFile(
@@ -561,10 +603,12 @@ export class AnimalsService {
     });
     if (!photo) throw new NotFoundException('Photo not found.');
     if (photo.status === AnimalPhotoStatus.REPLACED) {
-      const grants = await this.prisma.accountRoleGrant.findMany({
-        where: { accountId },
-      });
-      if (!this.hasGlobalAdminRole(grants)) {
+      const canViewReplaced = await this.permissions.hasPermission(
+        accountId,
+        'ANIMAL_PHOTO_VIEW',
+        animal.sheepfoldId ?? undefined,
+      );
+      if (!canViewReplaced) {
         throw new NotFoundException('Photo not found.');
       }
     }
@@ -620,24 +664,15 @@ export class AnimalsService {
       include: { sheepfold: true },
     });
     if (!animal) throw new NotFoundException('Animal introuvable.');
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    if (this.hasTechnicalAdminRole(grants)) {
-      throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
-      );
-    }
-    if (this.hasGlobalAdminRole(grants)) return;
     if (
-      animal.sheepfoldId &&
-      grants.some(
-        (grant) =>
-          grant.scopeId === animal.sheepfoldId &&
-          SHEEPFOLD_WRITE_ROLES.has(grant.role),
+      await this.permissions.hasPermission(
+        accountId,
+        'ANIMAL_UPDATE',
+        animal.sheepfoldId ?? undefined,
       )
-    )
+    ) {
       return;
+    }
     throw new ForbiddenException(
       'Habilitation insuffisante pour modifier cet animal.',
     );
@@ -647,24 +682,15 @@ export class AnimalsService {
     sheepfoldId: string | null | undefined,
     accountId: string,
   ) {
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    if (this.hasTechnicalAdminRole(grants)) {
-      throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
-      );
-    }
-    if (this.hasGlobalAdminRole(grants)) return;
     if (
-      sheepfoldId &&
-      grants.some(
-        (grant) =>
-          grant.scopeId === sheepfoldId &&
-          SHEEPFOLD_WRITE_ROLES.has(grant.role),
+      await this.permissions.hasPermission(
+        accountId,
+        'ANIMAL_CREATE',
+        sheepfoldId ?? undefined,
       )
-    )
+    ) {
       return;
+    }
     throw new ForbiddenException(
       'Seuls les administrateurs autorisés ou les gestionnaires scoped peuvent créer un animal.',
     );
@@ -675,31 +701,34 @@ export class AnimalsService {
       sheepfold?: { status: SheepfoldStatus } | null;
     },
     accountId: string,
-    knownGrants?: Array<{ role: AccountRole; scopeId: string | null }>,
   ): Promise<boolean> {
-    const grants =
-      knownGrants ??
-      (await this.prisma.accountRoleGrant.findMany({ where: { accountId } }));
-    if (this.hasTechnicalAdminRole(grants)) return false;
-    if (this.hasGlobalAdminRole(grants)) return true;
-    if (
-      animal.sheepfoldId &&
-      grants.some(
-        (grant) =>
-          grant.scopeId === animal.sheepfoldId &&
-          SHEEPFOLD_READ_ROLES.has(grant.role),
-      )
-    )
-      return true;
-    return animal.sheepfold?.status === SheepfoldStatus.APPROVED;
-  }
-
-  private hasGlobalAdminRole(
-    grants: Array<{ role: AccountRole; scopeId: string | null }>,
-  ): boolean {
-    return grants.some(
-      (grant) => grant.scopeId === null && GLOBAL_ADMIN_ROLES.has(grant.role),
+    if (await this.permissions.hasPermission(accountId, 'animals.view')) {
+      return animal.sheepfold?.status === SheepfoldStatus.APPROVED;
+    }
+    const assignmentCanView = await this.permissions.hasPermission(
+      accountId,
+      'ANIMAL_VIEW',
+      animal.sheepfoldId ?? undefined,
     );
+    if (assignmentCanView && animal.sheepfoldId) {
+      return true;
+    }
+    if (assignmentCanView && !animal.sheepfoldId) {
+      return true;
+    }
+    if (
+      await this.permissions.hasPermission(
+        accountId,
+        'ANIMAL_VIEW',
+        animal.sheepfoldId ?? undefined,
+      )
+    ) {
+      return true;
+    }
+    if (await this.permissions.hasPermission(accountId, 'animals.view')) {
+      return false;
+    }
+    return animal.sheepfold?.status === SheepfoldStatus.APPROVED;
   }
 
   private async validatePedigree(
@@ -845,9 +874,6 @@ export class AnimalsService {
     animal: AnimalWithSheepfold,
     accountId: string,
   ): Promise<AnimalRecord> {
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
     const sheepfoldOwnerAccountId =
       animal.sheepfold?.ownerAccountId ??
       (animal.sheepfoldId
@@ -892,7 +918,7 @@ export class AnimalsService {
         ] as const) {
           if (!parentId) continue;
           const parent = parentsById.get(parentId);
-          if (!parent || !(await this.canReadAnimal(parent, accountId, grants)))
+          if (!parent || !(await this.canReadAnimal(parent, accountId)))
             continue;
           pedigree.push({
             id: parent.id,
@@ -911,16 +937,22 @@ export class AnimalsService {
     }
 
     const record = this.toRecord(animal);
-    const canEdit =
-      this.hasGlobalAdminRole(grants) ||
-      (!!animal.sheepfoldId &&
-        grants.some(
-          (grant) =>
-            grant.scopeId === animal.sheepfoldId &&
-            SHEEPFOLD_WRITE_ROLES.has(grant.role),
-        ));
+    const canEdit = await this.permissions.hasPermission(
+      accountId,
+      'ANIMAL_UPDATE',
+      animal.sheepfoldId ?? undefined,
+    );
     const canTransfer =
-      this.hasGlobalAdminRole(grants) || sheepfoldOwnerAccountId === accountId;
+      (await this.permissions.hasPermission(
+        accountId,
+        'ANIMAL_TRANSFER',
+        animal.sheepfoldId ?? undefined,
+      )) || sheepfoldOwnerAccountId === accountId;
+    const canViewReplacedPhotos = await this.permissions.hasPermission(
+      accountId,
+      'ANIMAL_PHOTO_VIEW',
+      animal.sheepfoldId ?? undefined,
+    );
     return {
       ...record,
       fatherId:
@@ -937,7 +969,7 @@ export class AnimalsService {
       permissions: {
         canEdit,
         canTransfer,
-        canViewReplacedPhotos: this.hasGlobalAdminRole(grants),
+        canViewReplacedPhotos,
       },
     };
   }

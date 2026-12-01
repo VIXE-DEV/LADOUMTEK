@@ -19,6 +19,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "prisma:generate": "npm run prisma:generate --workspace @ladoumtek/api",
+    "prisma:validate": "npx prisma validate --schema apps/api/prisma/schema.prisma",
     "test": "jest --runInBand",
     "test:postgres:j3": "bash scripts/test-j3-postgres.sh",
     "typecheck": "npm run typecheck --workspaces --if-present"

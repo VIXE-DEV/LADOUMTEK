@@ -16,30 +16,31 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { AccountRole } from '../generated/prisma/client';
 import { AuthService } from './auth.service';
 import { AuthenticatedRequest } from './auth.types';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { UpdateAccountStatusDto } from './dto/update-account-status.dto';
-import { RequireRoles } from './require-roles.decorator';
-import { RolesGuard } from './roles.guard';
+import { RequirePermission } from './require-permission.decorator';
+import { PermissionsGuard } from './permissions.guard';
 import { SessionGuard } from './session.guard';
 
 @ApiTags('admin-accounts')
 @ApiBearerAuth()
-@UseGuards(SessionGuard, RolesGuard)
-@RequireRoles(AccountRole.ADMIN_TECHNICAL)
 @Controller('admin/accounts')
 export class AdminAccountsController {
   constructor(private readonly authService: AuthService) {}
 
   @Get()
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('accounts.manage')
   @ApiOperation({ summary: 'List accounts for technical administrators' })
   list() {
     return this.authService.listAccounts();
   }
 
   @Patch(':id/status')
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('accounts.manage')
   @ApiOperation({ summary: 'Activate or suspend an account' })
   @ApiNotFoundResponse({ description: 'Account not found' })
   updateStatus(
@@ -50,6 +51,8 @@ export class AdminAccountsController {
   }
 
   @Post(':id/roles')
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('accounts.manage')
   @ApiOperation({ summary: 'Grant an administrative level 1–3 role' })
   @ApiNotFoundResponse({ description: 'Account not found' })
   assignRole(
@@ -65,6 +68,8 @@ export class AdminAccountsController {
   }
 
   @Delete(':id/roles')
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('accounts.manage')
   @ApiOperation({ summary: 'Revoke an administrative level 1–3 role' })
   revokeRole(
     @Param('id', ParseUUIDPipe) id: string,

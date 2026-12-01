@@ -2,6 +2,19 @@
 
 Monorepo TypeScript pour la gestion de bergerie et d'elevage. Le socle J1 comprend une API NestJS, une application mobile Expo, une interface d'administration Next.js, un package partage et PostgreSQL avec PostGIS.
 
+## Habilitations dynamiques J3.1
+
+- L'API NestJS possède un catalogue central de modules, permissions et profils,
+  ainsi qu'un guard de permissions et un journal d'audit.
+- Les écrans `/permissions` et `/accounts` permettent la consultation, l'attribution
+  et la révocation dans les limites de l'API.
+- Les services animaux et bergeries utilisent les permissions dynamiques pour
+  les opérations métier; les règles de propriété, statut et périmètre restent
+  des conditions indépendantes.
+- Louma, paiements, alertes, vétérinaires, Module Gestion, paramètres et audit
+  sont catalogués. Ils ne sont pas déclarés protégés sans contrôleur métier dédié.
+- L'application mobile n'est pas modifiée.
+
 ## Prerequis
 
 - Node.js 24 et npm 11

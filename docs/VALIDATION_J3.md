@@ -225,3 +225,16 @@ restauration complète d'une sauvegarde pré-J3 de la base et des fichiers photo
 voir la procédure concrète et ses pertes possibles dans
 [`RAPPORT_J3.md`](./RAPPORT_J3.md). La validation sur fixture synthétique ne
 permet pas de conclure sur une copie représentative.
+
+## Validation J3.1
+
+- **Synthétique** : migrations J1/J2/J3/J3.1 sur cible PostgreSQL jetable,
+  tests unitaires et tests HTTP ciblés, seed, profils, permissions, scopes,
+  journal et intégrité des relations.
+- **Protégé API** : animaux, bergeries et fil utilisent le garde central.
+- **Catalogue uniquement** : Louma, paiements, alertes, vétérinaires, Gestion,
+  paramètres et audit ne disposent pas de contrôleur métier dédié.
+- **Représentatif** : non vérifié sans copie sauvegardée/anonymisée.
+- **Point bloqué** : recette navigateur complète et copie base/fichiers réelle.
+- **Rollback** : restauration complète pré-J3.1 sur copie jetable; aucune
+  suppression des migrations J1/J2/J3 existantes.

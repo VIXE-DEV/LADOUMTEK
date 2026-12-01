@@ -6,6 +6,15 @@ Les changements notables du projet sont documentés dans ce fichier.
 
 ### Ajoute
 
+- J3.1 final: permissions atomiques ANIMAL_* et SHEEPFOLD_* ajoutées au catalogue,
+  services animaux/bergeries harmonisés avec le garde central, écran comptes
+  structuré pour l’attribution/révocation et audit des changements.
+
+- J3.1 dynamique : catalogue central des modules/permissions, profils protégés,
+  périmètres, attributions/révocations, garde NestJS et audit étendu.
+- Écran admin `/permissions` et attribution dynamique depuis `/accounts`.
+- Mécanisme déclaratif `registerCatalogModule()` pour les permissions futures.
+
 - API J3 des bergeries, rôles scoped, modération et avertissements de doublons.
 - Généalogie des animaux avec contrôles de sexe, chronologie, cycles et profondeur maximale.
 - Transferts de bergerie atomiques avec journal de transfert et audit.

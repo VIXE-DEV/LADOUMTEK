@@ -14,27 +14,27 @@ import {
 } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateSheepfoldDto, UpdateSheepfoldDto } from './dto/sheepfold.dto';
-
-const GLOBAL_ADMIN_ROLES = new Set<AccountRole>([
-  AccountRole.ADMIN_LEVEL_1,
-  AccountRole.ADMIN_LEVEL_2,
-  AccountRole.ADMIN_LEVEL_3,
-]);
-const SHEEPFOLD_READ_ROLES = new Set<AccountRole>([
-  AccountRole.SHEEPFOLD_ADMIN,
-  AccountRole.SHEEPFOLD_MANAGER,
-  AccountRole.VETERINARIAN,
-]);
+import { PermissionService } from '../auth/permission.service';
 
 @Injectable()
 export class SheepfoldsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly permissions: PermissionService,
+  ) {}
 
   async create(input: CreateSheepfoldDto, accountId: string | null) {
     if (!accountId) {
       throw new ForbiddenException('Un compte actif est requis.');
     }
-    const [owner, existing, grants] = await Promise.all([
+    if (
+      !(await this.permissions.hasPermission(accountId, 'SHEEPFOLD_CREATE'))
+    ) {
+      throw new ForbiddenException(
+        'Habilitation insuffisante pour créer une bergerie.',
+      );
+    }
+    const [owner, existing] = await Promise.all([
       this.prisma.account.findUnique({
         where: { id: accountId },
         select: { name: true, firstNames: true },
@@ -44,13 +44,7 @@ export class SheepfoldsService {
           ownerAccount: { select: { name: true, firstNames: true } },
         },
       }),
-      this.prisma.accountRoleGrant.findMany({ where: { accountId } }),
     ]);
-    if (this.hasTechnicalAdminRole(grants)) {
-      throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
-      );
-    }
     if (!owner) throw new NotFoundException('Compte introuvable.');
     const ownerName = `${owner.name} ${owner.firstNames}`;
     const normalizedName = this.normalizeDuplicateValue(input.name);
@@ -86,6 +80,22 @@ export class SheepfoldsService {
           assignedByAccountId: accountId,
         },
       });
+      const profile = await tx.permissionProfile.findUnique({
+        where: { code: 'SHEEPFOLD_ADMIN' },
+        select: { id: true },
+      });
+      if (profile) {
+        await tx.accountPermissionProfile.create({
+          data: {
+            accountId,
+            profileId: profile.id,
+            scope: 'SHEEPFOLD',
+            scopeId: sheepfold.id,
+            active: true,
+            assignedByAccountId: accountId,
+          },
+        });
+      }
       await tx.sheepfoldAudit.create({
         data: {
           sheepfoldId: sheepfold.id,
@@ -106,25 +116,31 @@ export class SheepfoldsService {
     if (!accountId) {
       throw new ForbiddenException('Un compte actif est requis.');
     }
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    if (this.hasTechnicalAdminRole(grants)) {
-      throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
+    if (await this.permissions.hasPermission(accountId, 'SHEEPFOLD_VIEW')) {
+      const globalView = await this.permissions.hasPermission(
+        accountId,
+        'sheepfolds.manage',
       );
+      if (globalView) {
+        return this.prisma.sheepfold.findMany({
+          orderBy: { name: 'asc' },
+        });
+      }
     }
-    if (this.hasGlobalAdminRole(grants)) {
-      return this.prisma.sheepfold.findMany({
-        orderBy: { name: 'asc' },
+    const scopedAssignments =
+      await this.prisma.accountPermissionProfile.findMany({
+        where: {
+          accountId,
+          active: true,
+          scope: 'SHEEPFOLD',
+          scopeId: { not: null },
+          profile: { active: true },
+        },
+        select: { scopeId: true },
       });
-    }
-    const scopedIds = grants
-      .filter(
-        (grant) =>
-          grant.scopeId !== null && SHEEPFOLD_READ_ROLES.has(grant.role),
-      )
-      .map((grant) => grant.scopeId!);
+    const scopedIds = scopedAssignments
+      .map((assignment) => assignment.scopeId)
+      .filter((scopeId): scopeId is string => scopeId !== null);
     return this.prisma.sheepfold.findMany({
       where: {
         OR: [
@@ -146,31 +162,35 @@ export class SheepfoldsService {
       include: { animals: true },
     });
     if (!sheepfold) throw new NotFoundException('Bergerie introuvable.');
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    const globalAdmin = this.hasGlobalAdminRole(grants);
-    const technicalAdmin = this.hasTechnicalAdminRole(grants);
-    const scoped = grants.some(
-      (grant) => grant.scopeId === id && SHEEPFOLD_READ_ROLES.has(grant.role),
+    const globalAdmin = await this.permissions.hasPermission(
+      accountId,
+      'sheepfolds.manage',
     );
+    const canView = await this.permissions.hasPermission(
+      accountId,
+      'SHEEPFOLD_VIEW',
+      id,
+    );
+    if (!canView) {
+      throw new NotFoundException('Bergerie introuvable.');
+    }
     const isOwner = sheepfold.ownerAccountId === accountId;
     if (
-      technicalAdmin ||
-      (sheepfold.status !== SheepfoldStatus.APPROVED &&
-        !globalAdmin &&
-        !scoped &&
-        !isOwner)
+      sheepfold.status !== SheepfoldStatus.APPROVED &&
+      !globalAdmin &&
+      !(await this.permissions.hasPermission(
+        accountId,
+        'SHEEPFOLD_UPDATE',
+        id,
+      )) &&
+      !isOwner
     ) {
       throw new NotFoundException('Bergerie introuvable.');
     }
     const canSeeDrafts =
       globalAdmin ||
       isOwner ||
-      grants.some(
-        (grant) =>
-          grant.scopeId === id && grant.role === AccountRole.SHEEPFOLD_ADMIN,
-      );
+      (await this.permissions.hasPermission(accountId, 'SHEEPFOLD_UPDATE', id));
     const drafts = canSeeDrafts
       ? await this.prisma.sheepfoldDraft.findMany({
           where: { sheepfoldId: id },
@@ -189,31 +209,28 @@ export class SheepfoldsService {
       select: { id: true, ownerAccountId: true, status: true },
     });
     if (!sheepfold) throw new NotFoundException('Bergerie introuvable.');
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    const globalAdmin = this.hasGlobalAdminRole(grants);
-    const technicalAdmin = this.hasTechnicalAdminRole(grants);
-    const scoped = grants.some(
-      (grant) => grant.scopeId === id && SHEEPFOLD_READ_ROLES.has(grant.role),
+    const globalAdmin = await this.permissions.hasPermission(
+      accountId,
+      'sheepfolds.manage',
+    );
+    const scoped = await this.permissions.hasPermission(
+      accountId,
+      'SHEEPFOLD_VIEW',
+      id,
     );
     const isOwner = sheepfold.ownerAccountId === accountId;
     if (
-      technicalAdmin ||
-      (sheepfold.status !== SheepfoldStatus.APPROVED &&
-        !globalAdmin &&
-        !scoped &&
-        !isOwner)
+      sheepfold.status !== SheepfoldStatus.APPROVED &&
+      !globalAdmin &&
+      !scoped &&
+      !isOwner
     ) {
       throw new NotFoundException('Bergerie introuvable.');
     }
     const canSeeDrafts =
       globalAdmin ||
       isOwner ||
-      grants.some(
-        (grant) =>
-          grant.scopeId === id && grant.role === AccountRole.SHEEPFOLD_ADMIN,
-      );
+      (await this.permissions.hasPermission(accountId, 'SHEEPFOLD_UPDATE', id));
     if (!canSeeDrafts) return [];
     return this.prisma.sheepfoldDraft.findMany({
       where: { sheepfoldId: id },
@@ -656,29 +673,21 @@ export class SheepfoldsService {
     sheepfoldId: string,
     accountId: string,
   ) {
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    if (this.hasTechnicalAdminRole(grants)) {
-      throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
-      );
-    }
     const sheepfold = await this.prisma.sheepfold.findUnique({
       where: { id: sheepfoldId },
       select: { ownerAccountId: true },
     });
     if (!sheepfold) throw new NotFoundException('Bergerie introuvable.');
     if (sheepfold.ownerAccountId === accountId) return;
-    if (this.hasGlobalAdminRole(grants)) return;
     if (
-      grants.some(
-        (grant) =>
-          grant.scopeId === sheepfoldId &&
-          grant.role === AccountRole.SHEEPFOLD_ADMIN,
+      await this.permissions.hasPermission(
+        accountId,
+        'SHEEPFOLD_UPDATE',
+        sheepfoldId,
       )
-    )
+    ) {
       return;
+    }
     throw new ForbiddenException('Habilitation insuffisante.');
   }
 
@@ -686,60 +695,31 @@ export class SheepfoldsService {
     sheepfoldId: string,
     accountId: string,
   ) {
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId },
-    });
-    if (this.hasTechnicalAdminRole(grants)) {
-      throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
-      );
-    }
     const sheepfold = await this.prisma.sheepfold.findUnique({
       where: { id: sheepfoldId },
       select: { ownerAccountId: true },
     });
     if (!sheepfold) throw new NotFoundException('Bergerie introuvable.');
     if (sheepfold.ownerAccountId === accountId) return;
-    if (this.hasGlobalAdminRole(grants)) return;
+    if (
+      await this.permissions.hasPermission(
+        accountId,
+        'SHEEPFOLD_MEMBER_MANAGE',
+        sheepfoldId,
+      )
+    ) {
+      return;
+    }
     throw new ForbiddenException('Habilitation insuffisante.');
   }
 
   private async requireAdminLevel(accountId: string, minimum: AccountRole) {
-    const rank = {
-      [AccountRole.ADMIN_LEVEL_1]: 1,
-      [AccountRole.ADMIN_LEVEL_2]: 2,
-      [AccountRole.ADMIN_LEVEL_3]: 3,
-    } as Record<AccountRole, number>;
-    const grants = await this.prisma.accountRoleGrant.findMany({
-      where: { accountId, scopeId: null },
-    });
-    if (this.hasTechnicalAdminRole(grants)) {
-      throw new ForbiddenException(
-        'Le rôle administrateur technique ne donne pas accès aux données métier.',
-      );
+    void minimum;
+    if (
+      !(await this.permissions.hasPermission(accountId, 'SHEEPFOLD_MODERATE'))
+    ) {
+      throw new ForbiddenException('Habilitation insuffisante.');
     }
-    const permitted = grants.some(
-      (grant) =>
-        rank[grant.role] !== undefined && rank[grant.role] >= rank[minimum],
-    );
-    if (!permitted) throw new ForbiddenException('Habilitation insuffisante.');
-  }
-
-  private hasGlobalAdminRole(
-    grants: Array<{ role: AccountRole; scopeId: string | null }>,
-  ) {
-    return grants.some(
-      (grant) => grant.scopeId === null && GLOBAL_ADMIN_ROLES.has(grant.role),
-    );
-  }
-
-  private hasTechnicalAdminRole(
-    grants: Array<{ role: AccountRole; scopeId: string | null }>,
-  ) {
-    return grants.some(
-      (grant) =>
-        grant.role === AccountRole.ADMIN_TECHNICAL && grant.scopeId === null,
-    );
   }
 
   private normalizeDuplicateValue(value: string): string {

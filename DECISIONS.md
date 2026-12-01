@@ -127,6 +127,42 @@ flux mobile J3 n'est implémenté.
 
 - `package.json`, `package-lock.json` : workspaces npm, commandes racine, dépendances et résolution verrouillée.
 - `tsconfig.base.json` : options TypeScript communes aux packages.
+
+## Décisions J3.1 — habilitations dynamiques
+
+- **Source de vérité API** : les permissions sont persistées en profils,
+  modules, permissions atomiques et attributions de périmètre. Les écrans
+  consultent l’API; ils ne constituent jamais l’autorité.
+- **Adoption additive** : les rôles J1/J2/J3 existants restent synchronisés
+  avec les huit profils J3.1. La migration J3.1 ne supprime ni ne modifie les
+  attributions existantes.
+- **Hiérarchie** : le Niveau 3 ne gère pas le profil technique; le Niveau 2
+  ne peut pas élever ou modifier un Niveau 3 ou supérieur; une attribution
+  supérieure à l’acteur est refusée.
+- **Autosurélévation** : l’acteur ne peut pas modifier ses propres permissions
+  ni s’attribuer indirectement un profil supérieur. Les opérations sensibles
+  exigent confirmation et motif.
+- **Périmètres** : les profils globaux, personnels, de bergerie,
+  d’abonnement et vétérinaires restent distincts. Les opérations hors scope
+  doivent être vérifiées côté service et API.
+- **Nouvelle permission** : `PermissionService.registerCatalogModule()` ajoute
+  un module/une permission sans attribution automatique. Toute permission
+  nouvelle est visible dans la matrice mais accordée à aucun profil.
+- **Audit** : modifications de matrice, attributions, révocations et refus
+  sensibles utilisent un journal portant acteur, date, ancien/nouvel état,
+  périmètre et motif.
+- **État à la livraison** : les contrôleurs animaux, bergeries et fil utilisent
+  le garde central. Les contrôleurs Louma, paiements, alertes, vétérinaires,
+  Gestion, paramètres et audit n’ont pas encore de module dédié dans le dépôt.
+- **Harmonisation J3 finale** : les services animaux et bergeries utilisent
+  désormais `PermissionService` pour les droits atomiques. Les anciens grants
+  restent des données de compatibilité/synchronisation, pas une autorité.
+- **Règles métier conservées** : propriété, approbation, statut, périmètre,
+  filiation, transfert, limite/photo et propriétaire principal restent des
+  conditions indépendantes.
+- **Permissions ajoutées** : les catalogues `ANIMAL_*` et `SHEEPFOLD_*`
+  couvrent vue, création, modification, suppression, transfert, photos,
+  membres et modération.
 - `eslint.config.mjs`, `.prettierrc.json`, `.prettierignore`, `jest.config.cjs` : configuration explicite des outils demandés et exclusion des sorties générées.
 - `.gitignore` : exclusion des dépendances, sorties de build, fichier `next-env.d.ts` généré, fichiers locaux d'environnement et caches.
 - `.github/workflows/ci.yml` : rejoue les contrôles du socle sur les push et pull requests.
