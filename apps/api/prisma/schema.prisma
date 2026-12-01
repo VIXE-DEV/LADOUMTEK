@@ -1,8 +1,420 @@
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+}
+
+enum AnimalSex {
+  FEMALE
+  MALE
+}
+
+enum AccountStatus {
+  PENDING_EMAIL
+  ACTIVE
+  SUSPENDED
+}
+
+enum BreederStatus {
+  NON_BREEDER
+  PROFESSIONAL
+  AMATEUR
+}
+
+enum AccountRole {
+  USER_GENERIC
+  ADMIN_TECHNICAL
+  ADMIN_LEVEL_1
+  ADMIN_LEVEL_2
+  ADMIN_LEVEL_3
+  SHEEPFOLD_ADMIN
+  SHEEPFOLD_MANAGER
+  VETERINARIAN
+}
+
+enum PermissionScope {
+  GLOBAL
+  PERSONAL
+  SHEEPFOLD
+  SUBSCRIPTION
+  VETERINARY
+}
+
+enum PermissionProfileCode {
+  ADMIN_TECHNICAL
+  ADMIN_LEVEL_3
+  ADMIN_LEVEL_2
+  ADMIN_LEVEL_1
+  SHEEPFOLD_ADMIN
+  SHEEPFOLD_MANAGER
+  VETERINARIAN
+  USER_GENERIC
+}
+
+enum SessionType {
+  GENERIC
+  SUBSCRIBER
+  ADMINISTRATOR
+}
+
+enum SessionClient {
+  WEB
+  MOBILE
+}
+
+enum PublicPostStatus {
+  PENDING
+  PUBLISHED
+  REJECTED
+}
+
+enum SheepfoldStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SheepfoldDraftStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AnimalPhotoStatus {
+  ACTIVE
+  REPLACED
+}
+
+model Account {
+  id                              String              @id @default(uuid()) @db.Uuid
+  username                        String              @unique @db.VarChar(32)
+  passwordHash                    String              @map("password_hash")
+  name                            String              @db.VarChar(120)
+  firstNames                      String              @map("first_names") @db.VarChar(160)
+  address                         String              @db.VarChar(500)
+  phone                           String              @db.VarChar(32)
+  email                           String              @unique @db.VarChar(254)
+  professionalSituation           String              @map("professional_situation") @db.VarChar(120)
+  breederStatus                   BreederStatus       @map("breeder_status")
+  status                          AccountStatus       @default(PENDING_EMAIL)
+  emailVerifiedAt                 DateTime?           @map("email_verified_at")
+  emailVerificationFailedAttempts Int                 @default(0) @map("email_verification_failed_attempts")
+  emailVerificationLockedUntil    DateTime?           @map("email_verification_locked_until")
+  createdAt                       DateTime            @default(now()) @map("created_at")
+  updatedAt                       DateTime            @updatedAt @map("updated_at")
+  roles                           AccountRoleGrant[]
+  sessions                        AuthSession[]
+  emailVerifications              EmailVerification[]
+  animals                         Animal[]
+  posts                           PublicPost[]        @relation("PostAuthor")
+  moderatedPosts                  PublicPost[]        @relation("PostModerator")
+  assignedRoleGrants              AccountRoleGrant[]  @relation("RoleAssignedBy")
+  sheepfolds                      Sheepfold[]         @relation("SheepfoldOwner")
+  sheepfoldDrafts                 SheepfoldDraft[]
+  sheepfoldAudits                 SheepfoldAudit[]
+  animalTransfersPerformed        AnimalTransfer[]    @relation("AnimalTransferPerformed")
+  animalAudits                    AnimalAudit[]
+  animalPhotosImported            AnimalPhoto[]       @relation("AnimalPhotoImporter")
+  permissionProfiles              AccountPermissionProfile[]
+  assignedPermissionProfiles      AccountPermissionProfile[] @relation("PermissionProfileAssignedBy")
+  permissionAuditActor            PermissionAudit[]   @relation("PermissionAuditActor")
+
+  @@map("accounts")
+}
+
+model PermissionModule {
+  id          String       @id @default(uuid()) @db.Uuid
+  code        String       @unique @db.VarChar(64)
+  name        String       @db.VarChar(160)
+  description String?      @db.VarChar(500)
+  active      Boolean      @default(true)
+  permissions Permission[]
+
+  @@map("permission_modules")
+}
+
+model Permission {
+  id          String               @id @default(uuid()) @db.Uuid
+  moduleId    String               @map("module_id") @db.Uuid
+  code        String               @unique @db.VarChar(160)
+  name        String               @db.VarChar(160)
+  description String?              @db.VarChar(500)
+  scope       PermissionScope     @default(GLOBAL)
+  active      Boolean              @default(true)
+  module      PermissionModule     @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  profiles    PermissionProfileGrant[]
+
+  @@index([moduleId, active])
+  @@map("permissions")
+}
+
+model PermissionProfile {
+  id          String                       @id @default(uuid()) @db.Uuid
+  code        PermissionProfileCode        @unique
+  name        String                       @db.VarChar(160)
+  description String?                      @db.VarChar(500)
+  active      Boolean                      @default(true)
+  protected   Boolean                      @default(true)
+  grants      PermissionProfileGrant[]
+  accounts    AccountPermissionProfile[]
+
+  @@map("permission_profiles")
+}
+
+model PermissionProfileGrant {
+  id          String            @id @default(uuid()) @db.Uuid
+  profileId   String            @map("profile_id") @db.Uuid
+  permissionId String           @map("permission_id") @db.Uuid
+  profile     PermissionProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  permission  Permission        @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, permissionId])
+  @@index([permissionId])
+  @@map("permission_profile_grants")
+}
+
+model AccountPermissionProfile {
+  id                  String               @id @default(uuid()) @db.Uuid
+  accountId           String               @map("account_id") @db.Uuid
+  profileId           String               @map("profile_id") @db.Uuid
+  scope               PermissionScope      @default(GLOBAL)
+  scopeId             String?              @map("scope_id") @db.Uuid
+  active              Boolean              @default(true)
+  assignedByAccountId String?              @map("assigned_by_account_id") @db.Uuid
+  createdAt           DateTime             @default(now()) @map("created_at")
+  account             Account              @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  profile             PermissionProfile    @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  assignedBy          Account?             @relation("PermissionProfileAssignedBy", fields: [assignedByAccountId], references: [id], onDelete: SetNull)
+
+  @@unique([accountId, profileId, scope, scopeId])
+  @@index([accountId, active])
+  @@index([profileId, active])
+  @@map("account_permission_profiles")
+}
+
+model PermissionAudit {
+  id               String   @id @default(uuid()) @db.Uuid
+  profileCode      String   @map("profile_code") @db.VarChar(64)
+  permissionCode String?  @map("permission_code") @db.VarChar(160)
+  action         String   @default("PERMISSION_UPDATE") @db.VarChar(32)
+  targetAccountId String? @map("target_account_id") @db.Uuid
+  scope          String?  @db.VarChar(32)
+  previousValue  Boolean? @map("previous_value")
+  newValue       Boolean? @map("new_value")
+  previousState  Json?    @map("previous_state")
+  newState       Json?    @map("new_state")
+  actorAccountId   String   @map("actor_account_id") @db.Uuid
+  reason           String   @db.VarChar(500)
+  confirmed        Boolean  @default(false)
+  createdAt        DateTime @default(now()) @map("created_at")
+  actor            Account  @relation("PermissionAuditActor", fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@index([profileCode, createdAt])
+  @@index([permissionCode, createdAt])
+  @@map("permission_audits")
+}
+
+model AccountRoleGrant {
+  id                  String      @id @default(uuid()) @db.Uuid
+  accountId           String      @map("account_id") @db.Uuid
+  role                AccountRole
+  scopeId             String?     @map("scope_id") @db.Uuid
+  assignedByAccountId String?     @map("assigned_by_account_id") @db.Uuid
+  createdAt           DateTime    @default(now()) @map("created_at")
+  account             Account     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  assignedBy          Account?    @relation("RoleAssignedBy", fields: [assignedByAccountId], references: [id], onDelete: SetNull)
+
+  @@unique([accountId, role, scopeId])
+  @@index([role, scopeId])
+  @@map("account_role_grants")
+}
+
+model AuthSession {
+  id             String        @id @default(uuid()) @db.Uuid
+  tokenHash      String        @unique @map("token_hash") @db.Char(64)
+  accountId      String?       @map("account_id") @db.Uuid
+  type           SessionType
+  client         SessionClient
+  createdAt      DateTime      @default(now()) @map("created_at")
+  lastActivityAt DateTime      @default(now()) @map("last_activity_at")
+  expiresAt      DateTime      @map("expires_at")
+  revokedAt      DateTime?     @map("revoked_at")
+  account        Account?      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, revokedAt])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model EmailVerification {
+  id         String    @id @default(uuid()) @db.Uuid
+  accountId  String    @map("account_id") @db.Uuid
+  codeHash   String    @map("code_hash") @db.Char(64)
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  account    Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, consumedAt, expiresAt])
+  @@map("email_verifications")
+}
+
+model LoginAttempt {
+  subjectHash    String    @id @map("subject_hash") @db.Char(64)
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("login_attempts")
+}
+
+model PublicPost {
+  id                 String           @id @default(uuid()) @db.Uuid
+  authorAccountId    String           @map("author_account_id") @db.Uuid
+  content            String           @db.VarChar(2000)
+  status             PublicPostStatus @default(PENDING)
+  moderatorAccountId String?          @map("moderator_account_id") @db.Uuid
+  moderatedAt        DateTime?        @map("moderated_at")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  author             Account          @relation("PostAuthor", fields: [authorAccountId], references: [id], onDelete: Restrict)
+  moderator          Account?         @relation("PostModerator", fields: [moderatorAccountId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("public_posts")
+}
+
+model Animal {
+  id             String           @id @default(uuid()) @db.Uuid
+  earTag         String           @unique @map("ear_tag") @db.VarChar(64)
+  name           String?          @db.VarChar(120)
+  sex            AnimalSex
+  birthDate      DateTime?        @map("birth_date") @db.Date
+  ownerAccountId String?          @map("owner_account_id") @db.Uuid
+  sheepfoldId    String?          @map("sheepfold_id") @db.Uuid
+  fatherId       String?          @map("father_id") @db.Uuid
+  motherId       String?          @map("mother_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  ownerAccount   Account?         @relation(fields: [ownerAccountId], references: [id], onDelete: SetNull)
+  sheepfold      Sheepfold?       @relation(fields: [sheepfoldId], references: [id], onDelete: SetNull)
+  father         Animal?          @relation("AnimalFather", fields: [fatherId], references: [id], onDelete: SetNull)
+  fatherChildren Animal[]         @relation("AnimalFather")
+  mother         Animal?          @relation("AnimalMother", fields: [motherId], references: [id], onDelete: SetNull)
+  motherChildren Animal[]         @relation("AnimalMother")
+  transfers      AnimalTransfer[]
+  audits         AnimalAudit[]
+  photos         AnimalPhoto[]
+
+  @@index([ownerAccountId])
+  @@index([sheepfoldId])
+  @@map("animals")
+}
+
+model AnimalPhoto {
+  id          String            @id @default(uuid()) @db.Uuid
+  animalId    String            @map("animal_id") @db.Uuid
+  importerId  String            @map("importer_id") @db.Uuid
+  status      AnimalPhotoStatus @default(ACTIVE)
+  caption     String?           @db.VarChar(500)
+  storagePath String            @map("storage_path") @db.VarChar(1000)
+  mimeType    String            @map("mime_type") @db.VarChar(32)
+  isPrimary   Boolean           @default(false) @map("is_primary")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  animal      Animal            @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  importer    Account           @relation("AnimalPhotoImporter", fields: [importerId], references: [id], onDelete: Restrict)
+
+  @@index([animalId, createdAt])
+  @@map("animal_photos")
+}
+
+model Sheepfold {
+  id                 String           @id @default(uuid()) @db.Uuid
+  name               String           @db.VarChar(160)
+  address            String           @db.VarChar(500)
+  ownerAccountId     String           @map("owner_account_id") @db.Uuid
+  duplicateWarning   Boolean          @default(false) @map("duplicate_warning")
+  status             SheepfoldStatus  @default(PENDING)
+  moderatorAccountId String?          @map("moderator_account_id") @db.Uuid
+  moderatedAt        DateTime?        @map("moderated_at")
+  moderationReason   String?          @map("moderation_reason") @db.VarChar(500)
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  ownerAccount       Account          @relation("SheepfoldOwner", fields: [ownerAccountId], references: [id], onDelete: Restrict)
+  animals            Animal[]
+  drafts             SheepfoldDraft[]
+  audits             SheepfoldAudit[]
+  transfersFrom      AnimalTransfer[] @relation("AnimalTransferFrom")
+  transfersTo        AnimalTransfer[] @relation("AnimalTransferTo")
+
+  @@index([status, name])
+  @@map("sheepfolds")
+}
+
+model SheepfoldDraft {
+  id                 String               @id @default(uuid()) @db.Uuid
+  sheepfoldId        String               @map("sheepfold_id") @db.Uuid
+  authorAccountId    String               @map("author_account_id") @db.Uuid
+  name               String               @db.VarChar(160)
+  address            String               @db.VarChar(500)
+  status             SheepfoldDraftStatus @default(PENDING)
+  moderatorAccountId String?              @map("moderator_account_id") @db.Uuid
+  moderatedAt        DateTime?            @map("moderated_at")
+  moderationReason   String?              @map("moderation_reason") @db.VarChar(500)
+  createdAt          DateTime             @default(now()) @map("created_at")
+  author             Account              @relation(fields: [authorAccountId], references: [id], onDelete: Restrict)
+  sheepfold          Sheepfold            @relation(fields: [sheepfoldId], references: [id], onDelete: Cascade)
+
+  @@index([sheepfoldId, status])
+  @@map("sheepfold_drafts")
+}
+
+model SheepfoldAudit {
+  id             String    @id @default(uuid()) @db.Uuid
+  sheepfoldId    String    @map("sheepfold_id") @db.Uuid
+  actorAccountId String    @map("actor_account_id") @db.Uuid
+  draftId        String?   @map("draft_id") @db.Uuid
+  action         String    @db.VarChar(32)
+  reason         String?   @db.VarChar(500)
+  changes        Json
+  createdAt      DateTime  @default(now()) @map("created_at")
+  sheepfold      Sheepfold @relation(fields: [sheepfoldId], references: [id], onDelete: Cascade)
+  actor          Account   @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@index([sheepfoldId, createdAt])
+  @@map("sheepfold_audits")
+}
+
+model AnimalTransfer {
+  id              String     @id @default(uuid()) @db.Uuid
+  animalId        String     @map("animal_id") @db.Uuid
+  fromSheepfoldId String?    @map("from_sheepfold_id") @db.Uuid
+  toSheepfoldId   String     @map("to_sheepfold_id") @db.Uuid
+  performedById   String     @map("performed_by_id") @db.Uuid
+  createdAt       DateTime   @default(now()) @map("created_at")
+  animal          Animal     @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  fromSheepfold   Sheepfold? @relation("AnimalTransferFrom", fields: [fromSheepfoldId], references: [id], onDelete: Restrict)
+  toSheepfold     Sheepfold  @relation("AnimalTransferTo", fields: [toSheepfoldId], references: [id], onDelete: Restrict)
+  performedBy     Account    @relation("AnimalTransferPerformed", fields: [performedById], references: [id], onDelete: Restrict)
+
+  @@index([animalId, createdAt])
+  @@map("animal_transfers")
+}
+
+model AnimalAudit {
+  id        String   @id @default(uuid()) @db.Uuid
+  animalId  String   @map("animal_id") @db.Uuid
+  accountId String   @map("account_id") @db.Uuid
+  action    String   @db.VarChar(32)
+  changes   Json
+  createdAt DateTime @default(now()) @map("created_at")
+  animal    Animal   @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([animalId, createdAt])
+  @@map("animal_audits")
 }

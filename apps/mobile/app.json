@@ -5,6 +5,15 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true
+    "plugins": [
+      "expo-status-bar",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Autoriser LADOUMTEK à sécuriser votre session avec Face ID."
+        }
+      ],
+      "expo-secure-store"
+    ]
   }
 }
