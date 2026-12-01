@@ -1,36 +1,155 @@
-import { AnimalInput, AnimalRecord } from '@ladoumtek/shared';
+import {
+  AnimalAncestorRecord,
+  AnimalPhotoRecord,
+  AnimalInput,
+  AnimalRecord,
+  AnimalTransferRecord,
+} from '@ladoumtek/shared';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Animal, Prisma } from '../generated/prisma/client';
+import {
+  AccountRole,
+  Animal,
+  AnimalPhotoStatus,
+  Prisma,
+  SheepfoldStatus,
+} from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import sharp, { type Metadata } from 'sharp';
+import { isUUID } from 'class-validator';
+
+const GLOBAL_ADMIN_ROLES = new Set<AccountRole>([
+  AccountRole.ADMIN_LEVEL_1,
+  AccountRole.ADMIN_LEVEL_2,
+  AccountRole.ADMIN_LEVEL_3,
+]);
+const SHEEPFOLD_READ_ROLES = new Set<AccountRole>([
+  AccountRole.SHEEPFOLD_ADMIN,
+  AccountRole.SHEEPFOLD_MANAGER,
+  AccountRole.VETERINARIAN,
+]);
+const SHEEPFOLD_WRITE_ROLES = new Set<AccountRole>([
+  AccountRole.SHEEPFOLD_ADMIN,
+  AccountRole.SHEEPFOLD_MANAGER,
+]);
+
+type AnimalWithSheepfold = Animal & {
+  sheepfold?: { status: SheepfoldStatus; ownerAccountId: string } | null;
+};
 
 @Injectable()
 export class AnimalsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(): Promise<AnimalRecord[]> {
+  async findAll(accountId: string | null): Promise<AnimalRecord[]> {
+    if (!accountId) {
+      throw new ForbiddenException('Un compte actif est requis.');
+    }
+    const grants = await this.prisma.accountRoleGrant.findMany({
+      where: { accountId },
+    });
+    if (this.hasTechnicalAdminRole(grants)) {
+      throw new ForbiddenException(
+        'Le rôle administrateur technique ne donne pas accès aux données métier.',
+      );
+    }
+    const globalAdmin = this.hasGlobalAdminRole(grants);
+    const scopedIds = grants
+      .filter(
+        (grant) =>
+          grant.scopeId !== null && SHEEPFOLD_READ_ROLES.has(grant.role),
+      )
+      .map((grant) => grant.scopeId!);
     const animals = await this.prisma.animal.findMany({
+      include: { sheepfold: true },
+      where: globalAdmin
+        ? undefined
+        : {
+            OR: [
+              { sheepfold: { status: SheepfoldStatus.APPROVED } },
+              ...(scopedIds.length > 0
+                ? [{ sheepfoldId: { in: scopedIds } }]
+                : []),
+            ],
+          },
       orderBy: { earTag: 'asc' },
     });
-    return animals.map((animal) => this.toRecord(animal));
+    return Promise.all(
+      animals.map((animal) => this.toRecordWithPedigree(animal, accountId)),
+    );
   }
 
-  async findOne(id: string): Promise<AnimalRecord> {
-    const animal = await this.prisma.animal.findUnique({ where: { id } });
-    if (!animal) {
+  private hasTechnicalAdminRole(
+    grants: Array<{ role: AccountRole; scopeId: string | null }>,
+  ): boolean {
+    return grants.some(
+      (grant) =>
+        grant.role === AccountRole.ADMIN_TECHNICAL && grant.scopeId === null,
+    );
+  }
+
+  async findOne(id: string, accountId: string | null): Promise<AnimalRecord> {
+    if (!accountId) {
+      throw new ForbiddenException('Un compte actif est requis.');
+    }
+    const animal = await this.prisma.animal.findUnique({
+      where: { id },
+      include: { sheepfold: true },
+    });
+    if (!animal || !(await this.canReadAnimal(animal, accountId))) {
       throw new NotFoundException('Animal not found.');
     }
-    return this.toRecord(animal);
+    return this.toRecordWithPedigree(animal, accountId);
+  }
+
+  async listTransfers(
+    animalId: string,
+    accountId: string,
+  ): Promise<AnimalTransferRecord[]> {
+    const animal = await this.prisma.animal.findUnique({
+      where: { id: animalId },
+      include: { sheepfold: true },
+    });
+    if (!animal || !(await this.canReadAnimal(animal, accountId))) {
+      throw new NotFoundException('Animal not found.');
+    }
+    const transfers = await this.prisma.animalTransfer.findMany({
+      where: { animalId },
+      include: {
+        fromSheepfold: { select: { id: true, name: true } },
+        toSheepfold: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return transfers.map((transfer) => ({
+      id: transfer.id,
+      fromSheepfoldId: transfer.fromSheepfoldId,
+      fromSheepfoldName: transfer.fromSheepfold?.name ?? null,
+      toSheepfoldId: transfer.toSheepfoldId,
+      toSheepfoldName: transfer.toSheepfold.name,
+      performedByAccountId: transfer.performedById,
+      createdAt: transfer.createdAt.toISOString(),
+    }));
   }
 
   async create(
     input: AnimalInput,
-    ownerAccountId: string,
+    ownerAccountId: string | null,
   ): Promise<AnimalRecord> {
+    if (!ownerAccountId) {
+      throw new ForbiddenException('Un compte actif est requis.');
+    }
+    await this.requireAnimalCreateAccess(input.sheepfoldId, ownerAccountId);
+    await this.validatePedigree(null, input, ownerAccountId);
     try {
       const animal = await this.prisma.animal.create({
         data: {
@@ -39,16 +158,36 @@ export class AnimalsService {
           sex: input.sex,
           birthDate: this.parseBirthDate(input.birthDate),
           ownerAccountId,
+          ...(input.sheepfoldId !== undefined
+            ? { sheepfoldId: input.sheepfoldId }
+            : {}),
+          ...(input.fatherId !== undefined ? { fatherId: input.fatherId } : {}),
+          ...(input.motherId !== undefined ? { motherId: input.motherId } : {}),
         },
       });
-      return this.toRecord(animal);
+      return this.toRecordWithPedigree(animal, ownerAccountId);
     } catch (error) {
       this.handlePrismaError(error);
     }
   }
 
-  async update(id: string, input: Partial<AnimalInput>): Promise<AnimalRecord> {
-    if (Object.keys(input).length === 0) {
+  async update(
+    id: string,
+    input: Partial<Omit<AnimalInput, 'sheepfoldId'>>,
+    accountId: string,
+  ): Promise<AnimalRecord> {
+    if (!accountId) {
+      throw new ForbiddenException('Un compte actif est requis.');
+    }
+    const updatableFields = [
+      'earTag',
+      'name',
+      'sex',
+      'birthDate',
+      'fatherId',
+      'motherId',
+    ] as const;
+    if (!updatableFields.some((field) => input[field] !== undefined)) {
       throw new BadRequestException('At least one field must be provided.');
     }
 
@@ -65,12 +204,616 @@ export class AnimalsService {
     if (input.birthDate !== undefined) {
       data.birthDate = this.parseBirthDate(input.birthDate);
     }
+    if (input.fatherId !== undefined)
+      data.father = input.fatherId
+        ? { connect: { id: input.fatherId } }
+        : { disconnect: true };
+    if (input.motherId !== undefined)
+      data.mother = input.motherId
+        ? { connect: { id: input.motherId } }
+        : { disconnect: true };
+    await this.requireAnimalEditAccess(id, accountId);
+    await this.validatePedigree(id, input, accountId);
 
     try {
       const animal = await this.prisma.animal.update({ where: { id }, data });
-      return this.toRecord(animal);
+      await this.prisma.animalAudit.create({
+        data: {
+          animalId: id,
+          accountId,
+          action: 'UPDATE',
+          changes: input as Prisma.InputJsonValue,
+        },
+      });
+      return this.toRecordWithPedigree(animal, accountId);
     } catch (error) {
       this.handlePrismaError(error);
+    }
+  }
+
+  async transfer(animalId: string, toSheepfoldId: string, accountId: string) {
+    if (!accountId) {
+      throw new ForbiddenException('Un compte actif est requis.');
+    }
+    if (!toSheepfoldId) {
+      throw new BadRequestException('La bergerie de destination est requise.');
+    }
+    let transferredAnimal: Animal;
+    try {
+      transferredAnimal = await this.prisma.$transaction(
+        async (tx) => {
+          const animal = await tx.animal.findUnique({
+            where: { id: animalId },
+            include: { sheepfold: true },
+          });
+          if (!animal) throw new NotFoundException('Animal introuvable.');
+
+          const grants = await tx.accountRoleGrant.findMany({
+            where: { accountId },
+          });
+          if (this.hasTechnicalAdminRole(grants)) {
+            throw new ForbiddenException(
+              'Le rôle administrateur technique ne donne pas accès aux données métier.',
+            );
+          }
+          const isOwner = animal.sheepfold?.ownerAccountId === accountId;
+          if (!isOwner && !this.hasGlobalAdminRole(grants)) {
+            throw new ForbiddenException(
+              'Seul le propriétaire ou un administrateur niveau 1 peut transférer un animal.',
+            );
+          }
+
+          if (animal.sheepfoldId === toSheepfoldId) {
+            throw new ConflictException(
+              'L’animal appartient déjà à cette bergerie.',
+            );
+          }
+          const destination = await tx.sheepfold.findUnique({
+            where: { id: toSheepfoldId },
+            select: { id: true },
+          });
+          if (!destination) {
+            throw new NotFoundException('Bergerie introuvable.');
+          }
+
+          const moved = await tx.animal.updateMany({
+            where: { id: animalId, sheepfoldId: animal.sheepfoldId },
+            data: { sheepfoldId: toSheepfoldId },
+          });
+          if (moved.count !== 1) {
+            throw new ConflictException(
+              'L’appartenance de l’animal a changé; réessayez le transfert.',
+            );
+          }
+
+          await tx.animalTransfer.create({
+            data: {
+              animalId,
+              fromSheepfoldId: animal.sheepfoldId,
+              toSheepfoldId,
+              performedById: accountId,
+            },
+          });
+          await tx.animalAudit.create({
+            data: {
+              animalId,
+              accountId,
+              action: 'TRANSFER',
+              changes: {
+                fromSheepfoldId: animal.sheepfoldId,
+                toSheepfoldId,
+              },
+            },
+          });
+          return tx.animal.findUniqueOrThrow({ where: { id: animalId } });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2034'
+      ) {
+        throw new ConflictException(
+          'Les autorisations ou l’appartenance ont changé; réessayez le transfert.',
+        );
+      }
+      throw error;
+    }
+    return this.toRecordWithPedigree(transferredAnimal, accountId);
+  }
+
+  async listPhotos(
+    animalId: string,
+    accountId: string,
+  ): Promise<AnimalPhotoRecord[]> {
+    const animal = await this.prisma.animal.findUnique({
+      where: { id: animalId },
+      include: { sheepfold: true },
+    });
+    if (!animal || !(await this.canReadAnimal(animal, accountId))) {
+      throw new NotFoundException('Animal not found.');
+    }
+    const grants = await this.prisma.accountRoleGrant.findMany({
+      where: { accountId },
+    });
+    const photos = await this.prisma.animalPhoto.findMany({
+      where: {
+        animalId,
+        ...(!this.hasGlobalAdminRole(grants)
+          ? { status: AnimalPhotoStatus.ACTIVE }
+          : {}),
+      },
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+    });
+    return photos.map((photo) => this.toPhotoRecord(photo, animal));
+  }
+
+  async uploadPhoto(
+    animalId: string,
+    file: Express.Multer.File,
+    accountId: string,
+    caption?: string,
+    isPrimary = false,
+    replacePhotoId?: string,
+  ): Promise<AnimalPhotoRecord> {
+    await this.requireAnimalEditAccess(animalId, accountId);
+    if (!file) throw new BadRequestException('A photo file is required.');
+    if (file.size > 5 * 1024 * 1024) {
+      throw new BadRequestException('The photo exceeds 5 MB.');
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      throw new BadRequestException('JPEG, PNG and WebP files are allowed.');
+    }
+    if (caption !== undefined) {
+      if (typeof caption !== 'string') {
+        throw new BadRequestException('The caption must be text.');
+      }
+      if (caption.length > 500) {
+        throw new BadRequestException('The caption exceeds 500 characters.');
+      }
+    }
+    if (replacePhotoId !== undefined && !isUUID(replacePhotoId)) {
+      throw new BadRequestException('The replacement photo ID must be a UUID.');
+    }
+
+    let metadata: Metadata;
+    let converted: Buffer;
+    try {
+      const image = sharp(file.buffer);
+      metadata = await image.metadata();
+      converted = await image
+        .rotate()
+        .resize({
+          width: 1920,
+          height: 1920,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .webp({ quality: 82 })
+        .toBuffer();
+    } catch {
+      throw new BadRequestException('The uploaded file is not a valid image.');
+    }
+    if (
+      !metadata.format ||
+      !['jpeg', 'png', 'webp'].includes(metadata.format)
+    ) {
+      throw new BadRequestException('JPEG, PNG and WebP files are allowed.');
+    }
+
+    const photoId = randomUUID();
+    const relativePath = path.join('animal-photos', `${photoId}.webp`);
+    const absolutePath = this.photoAbsolutePath(relativePath);
+    await mkdir(path.dirname(absolutePath), { recursive: true });
+    await writeFile(absolutePath, converted, { mode: 0o600 });
+
+    try {
+      const animal = await this.prisma.animal.findUniqueOrThrow({
+        where: { id: animalId },
+      });
+      const photo = await this.prisma.$transaction(
+        async (tx) => {
+          const activePhotoCount = await tx.animalPhoto.count({
+            where: { animalId, status: AnimalPhotoStatus.ACTIVE },
+          });
+          if (replacePhotoId) {
+            const replacement = await tx.animalPhoto.updateMany({
+              where: {
+                id: replacePhotoId,
+                animalId,
+                status: AnimalPhotoStatus.ACTIVE,
+              },
+              data: {
+                status: AnimalPhotoStatus.REPLACED,
+                isPrimary: false,
+              },
+            });
+            if (replacement.count !== 1) {
+              throw new NotFoundException('Photo to replace not found.');
+            }
+          } else if (activePhotoCount >= 12) {
+            throw new ConflictException(
+              'An animal can have at most 12 photos.',
+            );
+          }
+          if (isPrimary) {
+            await tx.animalPhoto.updateMany({
+              where: {
+                animalId,
+                status: AnimalPhotoStatus.ACTIVE,
+                isPrimary: true,
+              },
+              data: { isPrimary: false },
+            });
+          }
+          return tx.animalPhoto.create({
+            data: {
+              id: photoId,
+              animalId,
+              importerId: accountId,
+              status: AnimalPhotoStatus.ACTIVE,
+              caption: caption?.trim() || null,
+              storagePath: relativePath,
+              mimeType: 'image/webp',
+              isPrimary,
+            },
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+      return this.toPhotoRecord(photo, animal);
+    } catch (error) {
+      try {
+        await unlink(absolutePath);
+      } catch (cleanupError) {
+        if (
+          !(cleanupError instanceof Error) ||
+          !('code' in cleanupError) ||
+          cleanupError.code !== 'ENOENT'
+        ) {
+          throw new AggregateError(
+            [error, cleanupError],
+            'Photo upload failed and the temporary file could not be removed.',
+          );
+        }
+      }
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2034'
+      ) {
+        throw new ConflictException(
+          'The photo album changed concurrently; retry the upload.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async updatePhoto(
+    animalId: string,
+    photoId: string,
+    accountId: string,
+    caption?: string,
+    isPrimary?: boolean,
+  ): Promise<AnimalPhotoRecord> {
+    await this.requireAnimalEditAccess(animalId, accountId);
+    const photo = await this.prisma.animalPhoto.findFirst({
+      where: { id: photoId, animalId, status: AnimalPhotoStatus.ACTIVE },
+    });
+    if (!photo) throw new NotFoundException('Photo not found.');
+    if (caption === undefined && isPrimary === undefined) {
+      throw new BadRequestException(
+        'At least one photo field must be provided.',
+      );
+    }
+    if (caption !== undefined) {
+      if (typeof caption !== 'string') {
+        throw new BadRequestException('The caption must be text.');
+      }
+      if (caption.length > 500) {
+        throw new BadRequestException('The caption exceeds 500 characters.');
+      }
+    }
+    if (isPrimary !== undefined && typeof isPrimary !== 'boolean') {
+      throw new BadRequestException('The primary flag must be a boolean.');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (isPrimary === true) {
+        await tx.animalPhoto.updateMany({
+          where: {
+            animalId,
+            status: AnimalPhotoStatus.ACTIVE,
+            isPrimary: true,
+          },
+          data: { isPrimary: false },
+        });
+      }
+      return tx.animalPhoto.update({
+        where: { id: photoId },
+        data: {
+          ...(caption !== undefined ? { caption: caption.trim() || null } : {}),
+          ...(isPrimary !== undefined ? { isPrimary } : {}),
+        },
+      });
+    });
+    const animal = await this.prisma.animal.findUniqueOrThrow({
+      where: { id: animalId },
+    });
+    return this.toPhotoRecord(updated, animal);
+  }
+
+  async getPhotoFile(
+    animalId: string,
+    photoId: string,
+    accountId: string,
+  ): Promise<{ absolutePath: string; mimeType: string }> {
+    const animal = await this.prisma.animal.findUnique({
+      where: { id: animalId },
+      include: { sheepfold: true },
+    });
+    if (!animal || !(await this.canReadAnimal(animal, accountId))) {
+      throw new NotFoundException('Animal not found.');
+    }
+    const photo = await this.prisma.animalPhoto.findFirst({
+      where: { id: photoId, animalId },
+    });
+    if (!photo) throw new NotFoundException('Photo not found.');
+    if (photo.status === AnimalPhotoStatus.REPLACED) {
+      const grants = await this.prisma.accountRoleGrant.findMany({
+        where: { accountId },
+      });
+      if (!this.hasGlobalAdminRole(grants)) {
+        throw new NotFoundException('Photo not found.');
+      }
+    }
+    const absolutePath = this.photoAbsolutePath(photo.storagePath);
+    if (!existsSync(absolutePath))
+      throw new NotFoundException('Photo file not found.');
+    return { absolutePath, mimeType: photo.mimeType };
+  }
+
+  private photoDirectory(): string {
+    const configured = process.env.ANIMAL_PHOTO_DIR;
+    return configured
+      ? path.resolve(configured)
+      : path.resolve(process.cwd(), 'uploads');
+  }
+
+  private photoAbsolutePath(storagePath: string): string {
+    return path.resolve(this.photoDirectory(), storagePath);
+  }
+
+  private toPhotoRecord(
+    photo: {
+      id: string;
+      animalId: string;
+      importerId: string;
+      status: AnimalPhotoStatus;
+      caption: string | null;
+      isPrimary: boolean;
+      mimeType: string;
+      storagePath: string;
+      createdAt: Date;
+    },
+    animal: { earTag: string },
+  ): AnimalPhotoRecord {
+    return {
+      id: photo.id,
+      animalId: photo.animalId,
+      earTag: animal.earTag,
+      status: photo.status,
+      caption: photo.caption,
+      isPrimary: photo.isPrimary,
+      importerAccountId: photo.importerId,
+      mimeType: photo.mimeType,
+      storagePath: photo.storagePath,
+      url: `/api/animals/${photo.animalId}/photos/${photo.id}/file`,
+      createdAt: photo.createdAt.toISOString(),
+    };
+  }
+
+  private async requireAnimalEditAccess(animalId: string, accountId: string) {
+    const animal = await this.prisma.animal.findUnique({
+      where: { id: animalId },
+      include: { sheepfold: true },
+    });
+    if (!animal) throw new NotFoundException('Animal introuvable.');
+    const grants = await this.prisma.accountRoleGrant.findMany({
+      where: { accountId },
+    });
+    if (this.hasTechnicalAdminRole(grants)) {
+      throw new ForbiddenException(
+        'Le rôle administrateur technique ne donne pas accès aux données métier.',
+      );
+    }
+    if (this.hasGlobalAdminRole(grants)) return;
+    if (
+      animal.sheepfoldId &&
+      grants.some(
+        (grant) =>
+          grant.scopeId === animal.sheepfoldId &&
+          SHEEPFOLD_WRITE_ROLES.has(grant.role),
+      )
+    )
+      return;
+    throw new ForbiddenException(
+      'Habilitation insuffisante pour modifier cet animal.',
+    );
+  }
+
+  private async requireAnimalCreateAccess(
+    sheepfoldId: string | null | undefined,
+    accountId: string,
+  ) {
+    const grants = await this.prisma.accountRoleGrant.findMany({
+      where: { accountId },
+    });
+    if (this.hasTechnicalAdminRole(grants)) {
+      throw new ForbiddenException(
+        'Le rôle administrateur technique ne donne pas accès aux données métier.',
+      );
+    }
+    if (this.hasGlobalAdminRole(grants)) return;
+    if (
+      sheepfoldId &&
+      grants.some(
+        (grant) =>
+          grant.scopeId === sheepfoldId &&
+          SHEEPFOLD_WRITE_ROLES.has(grant.role),
+      )
+    )
+      return;
+    throw new ForbiddenException(
+      'Seuls les administrateurs autorisés ou les gestionnaires scoped peuvent créer un animal.',
+    );
+  }
+
+  private async canReadAnimal(
+    animal: Animal & {
+      sheepfold?: { status: SheepfoldStatus } | null;
+    },
+    accountId: string,
+    knownGrants?: Array<{ role: AccountRole; scopeId: string | null }>,
+  ): Promise<boolean> {
+    const grants =
+      knownGrants ??
+      (await this.prisma.accountRoleGrant.findMany({ where: { accountId } }));
+    if (this.hasTechnicalAdminRole(grants)) return false;
+    if (this.hasGlobalAdminRole(grants)) return true;
+    if (
+      animal.sheepfoldId &&
+      grants.some(
+        (grant) =>
+          grant.scopeId === animal.sheepfoldId &&
+          SHEEPFOLD_READ_ROLES.has(grant.role),
+      )
+    )
+      return true;
+    return animal.sheepfold?.status === SheepfoldStatus.APPROVED;
+  }
+
+  private hasGlobalAdminRole(
+    grants: Array<{ role: AccountRole; scopeId: string | null }>,
+  ): boolean {
+    return grants.some(
+      (grant) => grant.scopeId === null && GLOBAL_ADMIN_ROLES.has(grant.role),
+    );
+  }
+
+  private async validatePedigree(
+    animalId: string | null,
+    input: Partial<AnimalInput>,
+    accountId: string,
+  ) {
+    const animal = animalId
+      ? await this.prisma.animal.findUnique({ where: { id: animalId } })
+      : null;
+    if (animalId && !animal) {
+      throw new NotFoundException('Animal introuvable.');
+    }
+
+    const fatherId =
+      input.fatherId === undefined ? animal?.fatherId : input.fatherId;
+    const motherId =
+      input.motherId === undefined ? animal?.motherId : input.motherId;
+    const birthDate =
+      input.birthDate !== undefined
+        ? this.parseBirthDate(input.birthDate)
+        : (animal?.birthDate ?? null);
+
+    if (
+      (animalId && (fatherId === animalId || motherId === animalId)) ||
+      (fatherId && fatherId === motherId)
+    ) {
+      throw new BadRequestException(
+        'Les parents doivent être distincts et différents de l’animal.',
+      );
+    }
+
+    const parents: Array<{
+      id: string;
+      sex: Animal['sex'];
+      birthDate: Date | null;
+      sheepfoldId: string | null;
+      sheepfold: { status: SheepfoldStatus } | null;
+    }> = [];
+    if (fatherId) {
+      const father = await this.prisma.animal.findUnique({
+        where: { id: fatherId },
+        include: { sheepfold: true },
+      });
+      if (!father) throw new NotFoundException('Père introuvable.');
+      if (!(await this.canReadAnimal(father, accountId))) {
+        throw new NotFoundException('Père introuvable.');
+      }
+      if (father.sex !== 'MALE')
+        throw new BadRequestException('Le père doit être mâle.');
+      if (birthDate && father.birthDate && father.birthDate >= birthDate) {
+        throw new BadRequestException(
+          'Le père doit être né strictement avant l’enfant.',
+        );
+      }
+      parents.push(father);
+    }
+    if (motherId) {
+      const mother = await this.prisma.animal.findUnique({
+        where: { id: motherId },
+        include: { sheepfold: true },
+      });
+      if (!mother) throw new NotFoundException('Mère introuvable.');
+      if (!(await this.canReadAnimal(mother, accountId))) {
+        throw new NotFoundException('Mère introuvable.');
+      }
+      if (mother.sex !== 'FEMALE')
+        throw new BadRequestException('La mère doit être femelle.');
+      if (birthDate && mother.birthDate && mother.birthDate >= birthDate) {
+        throw new BadRequestException(
+          'La mère doit être née strictement avant l’enfant.',
+        );
+      }
+      parents.push(mother);
+    }
+    if (parents.length > 0) {
+      await this.assertPedigreeDepthAndNoCycle(
+        animalId,
+        parents.map((parent) => parent.id),
+      );
+    }
+  }
+
+  private async assertPedigreeDepthAndNoCycle(
+    animalId: string | null,
+    parentIds: string[],
+  ): Promise<void> {
+    const visited = new Set<string>();
+    let frontier = parentIds;
+    let generation = 1;
+    while (frontier.length > 0) {
+      if (animalId && frontier.includes(animalId)) {
+        throw new BadRequestException(
+          'Cette filiation créerait un cycle généalogique.',
+        );
+      }
+      if (generation > 3) {
+        throw new BadRequestException(
+          'La généalogie ne peut pas dépasser trois générations d’ancêtres.',
+        );
+      }
+      const current = frontier.filter((id) => !visited.has(id));
+      if (current.length === 0) return;
+      current.forEach((id) => visited.add(id));
+      const ancestors = await this.prisma.animal.findMany({
+        where: { id: { in: current } },
+        select: { fatherId: true, motherId: true },
+      });
+      frontier = ancestors.flatMap((ancestor) =>
+        [ancestor.fatherId, ancestor.motherId].filter(
+          (id): id is string => id !== null,
+        ),
+      );
+      generation += 1;
     }
   }
 
@@ -91,6 +834,111 @@ export class AnimalsService {
       birthDate: animal.birthDate?.toISOString().slice(0, 10) ?? null,
       createdAt: animal.createdAt.toISOString(),
       updatedAt: animal.updatedAt.toISOString(),
+      sheepfoldId: animal.sheepfoldId,
+      fatherId: animal.fatherId,
+      motherId: animal.motherId,
+      pedigree: [],
+    };
+  }
+
+  private async toRecordWithPedigree(
+    animal: AnimalWithSheepfold,
+    accountId: string,
+  ): Promise<AnimalRecord> {
+    const grants = await this.prisma.accountRoleGrant.findMany({
+      where: { accountId },
+    });
+    const sheepfoldOwnerAccountId =
+      animal.sheepfold?.ownerAccountId ??
+      (animal.sheepfoldId
+        ? (
+            await this.prisma.sheepfold.findUnique({
+              where: { id: animal.sheepfoldId },
+              select: { ownerAccountId: true },
+            })
+          )?.ownerAccountId
+        : undefined);
+    let frontier: Array<
+      Animal & { sheepfold?: { status: SheepfoldStatus } | null }
+    > = [animal];
+    const pedigree: AnimalAncestorRecord[] = [];
+
+    for (
+      let generation = 1;
+      generation <= 3 && frontier.length > 0;
+      generation++
+    ) {
+      const parentIds = [
+        ...new Set(
+          frontier.flatMap((child) =>
+            [child.fatherId, child.motherId].filter(
+              (id): id is string => id !== null,
+            ),
+          ),
+        ),
+      ];
+      if (parentIds.length === 0) break;
+      const parents = await this.prisma.animal.findMany({
+        where: { id: { in: parentIds } },
+        include: { sheepfold: true },
+      });
+      const parentsById = new Map(parents.map((parent) => [parent.id, parent]));
+      const nextFrontier: typeof frontier = [];
+
+      for (const child of frontier) {
+        for (const [relationship, parentId] of [
+          ['FATHER', child.fatherId],
+          ['MOTHER', child.motherId],
+        ] as const) {
+          if (!parentId) continue;
+          const parent = parentsById.get(parentId);
+          if (!parent || !(await this.canReadAnimal(parent, accountId, grants)))
+            continue;
+          pedigree.push({
+            id: parent.id,
+            earTag: parent.earTag,
+            name: parent.name,
+            sex: parent.sex,
+            birthDate: parent.birthDate?.toISOString().slice(0, 10) ?? null,
+            generation: generation as 1 | 2 | 3,
+            relationship,
+            childId: child.id,
+          });
+          nextFrontier.push(parent);
+        }
+      }
+      frontier = nextFrontier;
+    }
+
+    const record = this.toRecord(animal);
+    const canEdit =
+      this.hasGlobalAdminRole(grants) ||
+      (!!animal.sheepfoldId &&
+        grants.some(
+          (grant) =>
+            grant.scopeId === animal.sheepfoldId &&
+            SHEEPFOLD_WRITE_ROLES.has(grant.role),
+        ));
+    const canTransfer =
+      this.hasGlobalAdminRole(grants) || sheepfoldOwnerAccountId === accountId;
+    return {
+      ...record,
+      fatherId:
+        pedigree.find(
+          (ancestor) =>
+            ancestor.generation === 1 && ancestor.relationship === 'FATHER',
+        )?.id ?? null,
+      motherId:
+        pedigree.find(
+          (ancestor) =>
+            ancestor.generation === 1 && ancestor.relationship === 'MOTHER',
+        )?.id ?? null,
+      pedigree,
+      permissions: {
+        canEdit,
+        canTransfer,
+        canViewReplacedPhotos: this.hasGlobalAdminRole(grants),
+      },
     };
   }
 

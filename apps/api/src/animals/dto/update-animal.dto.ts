@@ -9,6 +9,7 @@ import {
   Matches,
   MaxLength,
   ValidateIf,
+  IsUUID,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 
@@ -37,4 +38,14 @@ export class UpdateAnimalDto implements Partial<AnimalInput> {
   @IsDateString({ strict: true })
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   birthDate?: string | null;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @IsOptional()
+  @IsUUID()
+  fatherId?: string | null;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @IsOptional()
+  @IsUUID()
+  motherId?: string | null;
 }

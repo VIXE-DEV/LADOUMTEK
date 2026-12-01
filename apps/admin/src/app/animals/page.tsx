@@ -1,10 +1,17 @@
 'use client';
 
-import type { AnimalInput, AnimalRecord, AnimalSex } from '@ladoumtek/shared';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import type {
+  AnimalInput,
+  AnimalRecord,
+  AnimalSex,
+  SheepfoldRecord,
+} from '@ladoumtek/shared';
+import { FormEvent, Fragment, useCallback, useEffect, useState } from 'react';
 import { AuthGate } from '../../components/auth-gate';
+import { useSession } from '../../components/session-provider';
+import { apiRequest } from '../../lib/api';
+import { AnimalWorkflows } from './animal-workflows';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const EMPTY_FORM = {
   earTag: '',
   name: '',
@@ -20,60 +27,33 @@ function getErrorMessage(error: unknown): string {
     : 'Une erreur inattendue est survenue.';
 }
 
-async function getResponseError(response: Response): Promise<string> {
-  const body = await response.text();
-  if (!body) {
-    return `La requête a échoué (${response.status}).`;
-  }
-
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (typeof parsed === 'object' && parsed !== null && 'message' in parsed) {
-      const message = parsed.message;
-      if (typeof message === 'string') {
-        return message;
-      }
-      if (Array.isArray(message)) {
-        return message.join(', ');
-      }
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-
-  return body;
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}/api/animals${path}`, {
-    ...init,
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...init?.headers,
-    },
-  });
-  if (!response.ok) {
-    throw new Error(await getResponseError(response));
-  }
-  return (await response.json()) as T;
-}
-
 function AnimalsRegistry() {
+  const { session } = useSession();
   const [animals, setAnimals] = useState<AnimalRecord[]>([]);
+  const [sheepfolds, setSheepfolds] = useState<SheepfoldRecord[]>([]);
   const [form, setForm] = useState<AnimalForm>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [selectedAnimalId, setSelectedAnimalId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canCreateAnimal =
+    session?.type === 'ADMINISTRATOR' &&
+    !session.account?.roles.includes('ADMIN_TECHNICAL') &&
+    session.account?.roles.some((role) =>
+      ['ADMIN_LEVEL_1', 'ADMIN_LEVEL_2', 'ADMIN_LEVEL_3'].includes(role),
+    );
 
   const loadAnimals = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setAnimals(await request<AnimalRecord[]>(''));
+      const [nextAnimals, nextSheepfolds] = await Promise.all([
+        apiRequest<AnimalRecord[]>('/animals'),
+        apiRequest<SheepfoldRecord[]>('/sheepfolds'),
+      ]);
+      setAnimals(nextAnimals);
+      setSheepfolds(nextSheepfolds);
     } catch (loadError) {
       setError(getErrorMessage(loadError));
     } finally {
@@ -114,10 +94,13 @@ function AnimalsRegistry() {
     };
 
     try {
-      await request<AnimalRecord>(editingId ? `/${editingId}` : '', {
-        method: editingId ? 'PATCH' : 'POST',
-        body: JSON.stringify(payload),
-      });
+      await apiRequest<AnimalRecord>(
+        editingId ? `/animals/${editingId}` : '/animals',
+        {
+          method: editingId ? 'PATCH' : 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
       resetForm();
       await loadAnimals();
     } catch (saveError) {
@@ -143,82 +126,87 @@ function AnimalsRegistry() {
         </a>
       </header>
 
-      <section className="rounded-xl border border-green-100 bg-white p-6 shadow-sm">
-        <h2 className="text-xl font-semibold text-green-950">
-          {editingId ? 'Modifier une fiche' : 'Enregistrer un animal'}
-        </h2>
-        <form className="mt-5 grid gap-4 sm:grid-cols-2" onSubmit={submitForm}>
-          <label className="grid gap-1 text-sm font-medium">
-            Numéro de boucle *
-            <input
-              className="rounded-md border border-slate-300 px-3 py-2"
-              maxLength={64}
-              onChange={(event) =>
-                setForm({ ...form, earTag: event.target.value })
-              }
-              required
-              value={form.earTag}
-            />
-          </label>
-          <label className="grid gap-1 text-sm font-medium">
-            Nom (facultatif)
-            <input
-              className="rounded-md border border-slate-300 px-3 py-2"
-              maxLength={120}
-              onChange={(event) =>
-                setForm({ ...form, name: event.target.value })
-              }
-              value={form.name}
-            />
-          </label>
-          <label className="grid gap-1 text-sm font-medium">
-            Sexe *
-            <select
-              className="rounded-md border border-slate-300 px-3 py-2"
-              onChange={(event) =>
-                setForm({ ...form, sex: event.target.value as AnimalSex })
-              }
-              value={form.sex}
-            >
-              <option value="FEMALE">Femelle</option>
-              <option value="MALE">Mâle</option>
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm font-medium">
-            Date de naissance (facultative)
-            <input
-              className="rounded-md border border-slate-300 px-3 py-2"
-              onChange={(event) =>
-                setForm({ ...form, birthDate: event.target.value })
-              }
-              type="date"
-              value={form.birthDate}
-            />
-          </label>
-          <div className="flex flex-wrap gap-3 sm:col-span-2">
-            <button
-              className="rounded-md bg-green-800 px-5 py-2.5 font-semibold text-white hover:bg-green-900 disabled:opacity-60"
-              disabled={saving}
-              type="submit"
-            >
-              {saving
-                ? 'Enregistrement…'
-                : editingId
-                  ? 'Enregistrer les modifications'
-                  : 'Ajouter à la liste'}
-            </button>
-            {editingId && (
-              <button
-                className="rounded-md border border-slate-300 px-5 py-2.5 font-semibold text-slate-700"
-                onClick={resetForm}
-                type="button"
+      {(canCreateAnimal || editingId) && (
+        <section className="rounded-xl border border-green-100 bg-white p-6 shadow-sm">
+          <h2 className="text-xl font-semibold text-green-950">
+            {editingId ? 'Modifier une fiche' : 'Enregistrer un animal'}
+          </h2>
+          <form
+            className="mt-5 grid gap-4 sm:grid-cols-2"
+            onSubmit={submitForm}
+          >
+            <label className="grid gap-1 text-sm font-medium">
+              Numéro de boucle *
+              <input
+                className="rounded-md border border-slate-300 px-3 py-2"
+                maxLength={64}
+                onChange={(event) =>
+                  setForm({ ...form, earTag: event.target.value })
+                }
+                required
+                value={form.earTag}
+              />
+            </label>
+            <label className="grid gap-1 text-sm font-medium">
+              Nom (facultatif)
+              <input
+                className="rounded-md border border-slate-300 px-3 py-2"
+                maxLength={120}
+                onChange={(event) =>
+                  setForm({ ...form, name: event.target.value })
+                }
+                value={form.name}
+              />
+            </label>
+            <label className="grid gap-1 text-sm font-medium">
+              Sexe *
+              <select
+                className="rounded-md border border-slate-300 px-3 py-2"
+                onChange={(event) =>
+                  setForm({ ...form, sex: event.target.value as AnimalSex })
+                }
+                value={form.sex}
               >
-                Annuler
+                <option value="FEMALE">Femelle</option>
+                <option value="MALE">Mâle</option>
+              </select>
+            </label>
+            <label className="grid gap-1 text-sm font-medium">
+              Date de naissance (facultative)
+              <input
+                className="rounded-md border border-slate-300 px-3 py-2"
+                onChange={(event) =>
+                  setForm({ ...form, birthDate: event.target.value })
+                }
+                type="date"
+                value={form.birthDate}
+              />
+            </label>
+            <div className="flex flex-wrap gap-3 sm:col-span-2">
+              <button
+                className="rounded-md bg-green-800 px-5 py-2.5 font-semibold text-white hover:bg-green-900 disabled:opacity-60"
+                disabled={saving}
+                type="submit"
+              >
+                {saving
+                  ? 'Enregistrement…'
+                  : editingId
+                    ? 'Enregistrer les modifications'
+                    : 'Ajouter à la liste'}
               </button>
-            )}
-          </div>
-        </form>
-      </section>
+              {editingId && (
+                <button
+                  className="rounded-md border border-slate-300 px-5 py-2.5 font-semibold text-slate-700"
+                  onClick={resetForm}
+                  type="button"
+                >
+                  Annuler
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+      )}
 
       {error && (
         <p
@@ -259,23 +247,54 @@ function AnimalsRegistry() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {animals.map((animal) => (
-                  <tr key={animal.id}>
-                    <td className="px-6 py-4 font-medium">{animal.earTag}</td>
-                    <td className="px-6 py-4">{animal.name ?? '—'}</td>
-                    <td className="px-6 py-4">
-                      {animal.sex === 'FEMALE' ? 'Femelle' : 'Mâle'}
-                    </td>
-                    <td className="px-6 py-4">{animal.birthDate ?? '—'}</td>
-                    <td className="px-6 py-4 text-right">
-                      <button
-                        className="font-semibold text-green-800 underline"
-                        onClick={() => startEditing(animal)}
-                        type="button"
-                      >
-                        Modifier
-                      </button>
-                    </td>
-                  </tr>
+                  <Fragment key={animal.id}>
+                    <tr>
+                      <td className="px-6 py-4 font-medium">{animal.earTag}</td>
+                      <td className="px-6 py-4">{animal.name ?? '—'}</td>
+                      <td className="px-6 py-4">
+                        {animal.sex === 'FEMALE' ? 'Femelle' : 'Mâle'}
+                      </td>
+                      <td className="px-6 py-4">{animal.birthDate ?? '—'}</td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex flex-wrap justify-end gap-3">
+                          {animal.permissions?.canEdit && (
+                            <button
+                              className="font-semibold text-green-800 underline"
+                              onClick={() => startEditing(animal)}
+                              type="button"
+                            >
+                              Modifier
+                            </button>
+                          )}
+                          <button
+                            aria-expanded={selectedAnimalId === animal.id}
+                            className="font-semibold text-green-800 underline"
+                            onClick={() =>
+                              setSelectedAnimalId((current) =>
+                                current === animal.id ? null : animal.id,
+                              )
+                            }
+                            type="button"
+                          >
+                            {selectedAnimalId === animal.id
+                              ? 'Fermer les outils J3'
+                              : 'Généalogie, album et transferts'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {selectedAnimalId === animal.id && (
+                      <tr>
+                        <td className="px-6 py-4" colSpan={5}>
+                          <AnimalWorkflows
+                            animal={animal}
+                            onAnimalChanged={loadAnimals}
+                            sheepfolds={sheepfolds}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -288,7 +307,7 @@ function AnimalsRegistry() {
 
 export default function AnimalsPage() {
   return (
-    <AuthGate>
+    <AuthGate requiredRoles={[]} requireAdministrator={false}>
       <AnimalsRegistry />
     </AuthGate>
   );

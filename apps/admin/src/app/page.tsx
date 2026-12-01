@@ -20,6 +20,12 @@ export default function Home() {
         </Link>
         <Link
           className="w-fit rounded-md border border-green-800 px-5 py-3 font-semibold text-green-900 hover:bg-green-50"
+          href="/sheepfolds"
+        >
+          Gérer les bergeries
+        </Link>
+        <Link
+          className="w-fit rounded-md border border-green-800 px-5 py-3 font-semibold text-green-900 hover:bg-green-50"
           href="/feed"
         >
           Fil public

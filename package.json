@@ -20,6 +20,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "jest --runInBand",
+    "test:postgres:j3": "bash scripts/test-j3-postgres.sh",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {

@@ -22,7 +22,7 @@ describe('Authentication and authorization HTTP integration', () => {
     type: SessionType.ADMINISTRATOR,
     client: SessionClient.WEB,
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    roles: [AccountRole.ADMIN_TECHNICAL],
+    roles: [AccountRole.ADMIN_LEVEL_1],
     account: {
       id: adminAccountId,
       username: 'admin',
@@ -31,7 +31,7 @@ describe('Authentication and authorization HTTP integration', () => {
       email: 'admin@example.test',
       status: 'ACTIVE',
       breederStatus: 'NON_BREEDER',
-      roles: [AccountRole.ADMIN_TECHNICAL],
+      roles: [AccountRole.ADMIN_LEVEL_1],
     },
   };
   const genericSession = {
@@ -50,6 +50,25 @@ describe('Authentication and authorization HTTP integration', () => {
       status: 'ACTIVE',
       breederStatus: 'AMATEUR',
       roles: [AccountRole.USER_GENERIC],
+    },
+  };
+  const managerAccountId = 'c03a7821-b04b-4e8d-a5a2-f07a5e2e8b40';
+  const managerSession = {
+    id: 'manager-session-id',
+    accountId: managerAccountId,
+    type: SessionType.SUBSCRIBER,
+    client: SessionClient.WEB,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    roles: [AccountRole.SHEEPFOLD_MANAGER],
+    account: {
+      id: managerAccountId,
+      username: 'manager',
+      name: 'Seydou',
+      firstNames: 'Ba',
+      email: 'manager@example.test',
+      status: 'ACTIVE',
+      breederStatus: 'AMATEUR',
+      roles: [AccountRole.SHEEPFOLD_MANAGER],
     },
   };
   const createdAnimal = {
@@ -79,6 +98,9 @@ describe('Authentication and authorization HTTP integration', () => {
       if (token === 'generic-token') {
         return genericSession;
       }
+      if (token === 'manager-token') {
+        return managerSession;
+      }
       if (token === 'web-session-token' || token === 'admin-token') {
         return adminSession;
       }
@@ -99,8 +121,21 @@ describe('Authentication and authorization HTTP integration', () => {
     animal: {
       findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
       create: jest.fn().mockResolvedValue(createdAnimal),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    sheepfold: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: '2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642',
+      }),
+    },
+    animalTransfer: {
+      create: jest.fn(),
+    },
+    animalAudit: {
+      create: jest.fn(),
     },
     publicPost: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -108,7 +143,23 @@ describe('Authentication and authorization HTTP integration', () => {
       create: jest.fn(),
       update: jest.fn(),
     },
+    accountRoleGrant: {
+      findMany: jest.fn(({ where }: { where: { accountId: string } }) =>
+        where.accountId === adminAccountId
+          ? [{ role: AccountRole.ADMIN_LEVEL_1, scopeId: null }]
+          : [
+              {
+                role: AccountRole.SHEEPFOLD_MANAGER,
+                scopeId: 'my-sheepfold',
+              },
+            ],
+      ),
+    },
+    $transaction: jest.fn(),
   };
+  (prisma.$transaction as jest.Mock).mockImplementation(
+    (callback: (tx: typeof prisma) => unknown) => callback(prisma),
+  );
 
   let app: INestApplication;
   let baseUrl: string;
@@ -130,6 +181,10 @@ describe('Authentication and authorization HTTP integration', () => {
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
   });
 
   afterAll(async () => {
@@ -189,6 +244,7 @@ describe('Authentication and authorization HTTP integration', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ earTag: 'LDM-900', sex: 'FEMALE' }),
     });
+
     expect(anonymous.status).toBe(401);
 
     const generic = await fetch(`${baseUrl}/api/animals`, {
@@ -214,6 +270,216 @@ describe('Authentication and authorization HTTP integration', () => {
     expect(prisma.animal.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ ownerAccountId: adminAccountId }),
+      }),
+    );
+  });
+
+  it('requires a valid account session to read animals', async () => {
+    const anonymousList = await fetch(`${baseUrl}/api/animals`);
+    const anonymousDetail = await fetch(
+      `${baseUrl}/api/animals/${createdAnimal.id}`,
+    );
+    const anonymousPhotoList = await fetch(
+      `${baseUrl}/api/animals/${createdAnimal.id}/photos`,
+    );
+    const anonymousTransfers = await fetch(
+      `${baseUrl}/api/animals/${createdAnimal.id}/transfers`,
+    );
+    const anonymousSheepfoldList = await fetch(`${baseUrl}/api/sheepfolds`);
+    const anonymousSheepfoldDetail = await fetch(
+      `${baseUrl}/api/sheepfolds/2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642`,
+    );
+    const anonymousDrafts = await fetch(
+      `${baseUrl}/api/sheepfolds/2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642/drafts`,
+    );
+    const anonymousRoles = await fetch(
+      `${baseUrl}/api/sheepfolds/2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642/roles`,
+    );
+    const anonymousRoleCandidates = await fetch(
+      `${baseUrl}/api/sheepfolds/2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642/role-candidates?search=ab`,
+    );
+    expect(anonymousList.status).toBe(401);
+    expect(anonymousDetail.status).toBe(401);
+    expect(anonymousPhotoList.status).toBe(401);
+    expect(anonymousTransfers.status).toBe(401);
+    expect(anonymousSheepfoldList.status).toBe(401);
+    expect(anonymousSheepfoldDetail.status).toBe(401);
+    expect(anonymousDrafts.status).toBe(401);
+    expect(anonymousRoles.status).toBe(401);
+    expect(anonymousRoleCandidates.status).toBe(401);
+
+    const revoked = await fetch(`${baseUrl}/api/animals`, {
+      headers: { Authorization: 'Bearer revoked-token' },
+    });
+    expect(revoked.status).toBe(401);
+  });
+
+  it('restricts scoped role reads and account search to owners and administrators', async () => {
+    const sheepfoldId = '2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642';
+    const roleList = await fetch(
+      `${baseUrl}/api/sheepfolds/${sheepfoldId}/roles`,
+      { headers: { Authorization: 'Bearer manager-token' } },
+    );
+    const accountSearch = await fetch(
+      `${baseUrl}/api/sheepfolds/${sheepfoldId}/role-candidates?search=ab`,
+      { headers: { Authorization: 'Bearer manager-token' } },
+    );
+
+    expect(roleList.status).toBe(403);
+    expect(accountSearch.status).toBe(403);
+  });
+
+  it('filters animal lists by approved and scoped sheepfold access', async () => {
+    prisma.animal.findMany.mockResolvedValue([]);
+
+    const response = await fetch(`${baseUrl}/api/animals`, {
+      headers: { Authorization: 'Bearer generic-token' },
+    });
+    expect(response.status).toBe(200);
+    expect(prisma.animal.findMany).toHaveBeenCalledWith({
+      include: { sheepfold: true },
+      where: {
+        OR: [
+          { sheepfold: { status: 'APPROVED' } },
+          { sheepfoldId: { in: ['my-sheepfold'] } },
+        ],
+      },
+      orderBy: { earTag: 'asc' },
+    });
+  });
+
+  it('does not reveal a pending animal in another sheepfold', async () => {
+    prisma.animal.findUnique.mockResolvedValue({
+      ...createdAnimal,
+      sheepfoldId: 'other-sheepfold',
+      sheepfold: { status: 'PENDING' },
+    });
+
+    const response = await fetch(`${baseUrl}/api/animals/${createdAnimal.id}`, {
+      headers: { Authorization: 'Bearer generic-token' },
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it('does not let a scoped manager transfer through PATCH /animals/:id', async () => {
+    prisma.animal.findUnique.mockResolvedValue({
+      ...createdAnimal,
+      sheepfoldId: 'my-sheepfold',
+      sheepfold: { status: 'APPROVED' },
+    });
+    prisma.animal.update.mockResolvedValue({
+      ...createdAnimal,
+      name: 'Updated',
+    });
+
+    const response = await fetch(`${baseUrl}/api/animals/${createdAnimal.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer manager-token',
+      },
+      body: JSON.stringify({
+        name: 'Updated',
+        sheepfoldId: '2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642',
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(prisma.animal.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { name: 'Updated' } }),
+    );
+    expect(prisma.animalTransfer.create).not.toHaveBeenCalled();
+  });
+
+  it('protects the transfer route from missing, revoked, and non-owner sessions', async () => {
+    const destinationId = '2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642';
+    const transfer = (token?: string) =>
+      fetch(`${baseUrl}/api/animals/${createdAnimal.id}/transfers`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ toSheepfoldId: destinationId }),
+      });
+
+    expect((await transfer()).status).toBe(401);
+    expect((await transfer('revoked-token')).status).toBe(401);
+
+    prisma.animal.findUnique.mockResolvedValue({
+      ...createdAnimal,
+      sheepfoldId: 'my-sheepfold',
+      sheepfold: { ownerAccountId: 'another-owner' },
+    });
+    expect((await transfer('manager-token')).status).toBe(403);
+    expect(prisma.animal.updateMany).not.toHaveBeenCalled();
+    expect(prisma.animalTransfer.create).not.toHaveBeenCalled();
+    expect(prisma.animalAudit.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed transfer destination identifiers before service access', async () => {
+    const response = await fetch(
+      `${baseUrl}/api/animals/${createdAnimal.id}/transfers`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer admin-token',
+        },
+        body: JSON.stringify({ toSheepfoldId: 'not-a-uuid' }),
+      },
+    );
+
+    expect(response.status).toBe(400);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('conceals missing transfer targets and records an authorized admin transfer', async () => {
+    const destinationId = '2bfca1c8-28dd-4c79-a3ed-94bd4f9d6642';
+    const url = `${baseUrl}/api/animals/${createdAnimal.id}/transfers`;
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer admin-token',
+    };
+    const body = JSON.stringify({ toSheepfoldId: destinationId });
+
+    prisma.animal.findUnique.mockResolvedValue(null);
+    expect(
+      (
+        await fetch(url, {
+          method: 'POST',
+          headers,
+          body,
+        })
+      ).status,
+    ).toBe(404);
+    expect(prisma.animal.updateMany).not.toHaveBeenCalled();
+
+    prisma.animal.findUnique.mockResolvedValue({
+      ...createdAnimal,
+      sheepfoldId: 'my-sheepfold',
+      sheepfold: { ownerAccountId: 'another-owner' },
+    });
+    prisma.animal.findUniqueOrThrow.mockResolvedValue({
+      ...createdAnimal,
+      sheepfoldId: destinationId,
+    });
+
+    const response = await fetch(url, { method: 'POST', headers, body });
+
+    expect(response.status).toBe(201);
+    expect(prisma.animalTransfer.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          fromSheepfoldId: 'my-sheepfold',
+          toSheepfoldId: destinationId,
+          performedById: adminAccountId,
+        }),
+      }),
+    );
+    expect(prisma.animalAudit.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: 'TRANSFER' }),
       }),
     );
   });

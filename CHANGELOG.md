@@ -2,6 +2,32 @@
 
 Les changements notables du projet sont documentés dans ce fichier.
 
+## [Unreleased] - J3
+
+### Ajoute
+
+- API J3 des bergeries, rôles scoped, modération et avertissements de doublons.
+- Généalogie des animaux avec contrôles de sexe, chronologie, cycles et profondeur maximale.
+- Transferts de bergerie atomiques avec journal de transfert et audit.
+- Album photo API : conversion WebP, plafond de 12 photos actives, remplacement conservant les anciennes versions et accès administrateur aux archives.
+- Interface admin des animaux : pedigree quatre générations, album photo, initiation et historique des transferts.
+- Interface admin des bergeries : statuts et modération des brouillons, recherche de comptes actifs et gestion autorisée des rôles scoped.
+- Tests UI/API des parcours et permissions; tests PostgreSQL J2/J3 et restauration DB + fichiers photo reproductibles dans un conteneur PostGIS jetable.
+
+### Corrige
+
+- Suppression du contournement de transfert via `PATCH /animals/:id`.
+- Refus des données métier au rôle administrateur technique et masquage des fiches de bergerie hors portée.
+- Alignement du chemin de stockage et du chemin de lecture des photos.
+
+### Partiel ou absent
+
+- La configuration dynamique des droits des profils administrateur (décisions validées 17–18) n'est pas implémentée; la hiérarchie et la matrice restent statiques.
+- La restauration a été éprouvée avec des données synthétiques, pas avec une copie représentative assainie.
+- Le runner PostgreSQL isolé utilise désormais un mot de passe temporaire aléatoire et sa relance J3 du 2026-12-01 passe 2 suites/4 tests avec restauration DB/photo synthétique.
+- Le précontrôle du 2026-12-01 n'a trouvé ni sauvegarde J2 assainie ni archive photo cohérente; les migrations représentatives n'ont pas été lancées.
+- Aucune extension mobile J3 n'est exigée par les décisions validées; aucune n'a été commencée.
+
 ## [0.3.0] - 2026-11-30
 
 ### Ajoute

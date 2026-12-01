@@ -45,17 +45,83 @@ Ce document justifie les choix et les changements réalisés pour le socle J1. L
 
 ## Décisions J2 corrigé — comptes et habilitations
 
+Les décisions de cette section décrivent le périmètre J2; elles sont
+complétées/remplacées pour les ressources J3 par la matrice ci-dessous.
+
 - **Champs d'inscription** : username, PIN, nom, prénoms, adresse, téléphone, email, situation professionnelle et statut éleveur. La situation professionnelle et l'adresse restent des champs texte, faute de référentiel joint. Le username est normalisé en minuscules et unique (3–32 caractères alphanumériques, `.`, `_`, `-`); l'email est normalisé en minuscules et unique; le téléphone n'est pas unique. Les longueurs maximales sont définies dans les DTO et le schéma.
-- **Compte et rôles** : les comptes commencent avec `USER_GENERIC`. Les rôles administrateur technique, niveaux 1 à 3, administrateur/gestionnaire de bergerie et vétérinaire sont des grants distincts. Les rôles scoped de bergerie sont représentés mais ne sont pas attribuables avant J3, car aucun modèle Bergerie n'existe en J2. Une session abonnée ne peut donc pas être créée tant qu'un grant scoped valable n'existe pas.
-- **Matrice opérationnelle confirmée** : les niveaux administrateur 1 à 3 peuvent créer/modifier les animaux et modérer le fil public; seul l'administrateur technique peut lister, activer/suspendre les comptes et accorder/retirer les niveaux 1 à 3. Aucun endpoint ne permet d'attribuer le rôle technique ou les rôles scoped de bergerie. Une contrainte PostgreSQL garantit un seul rôle d'administrateur technique.
+- **Compte et rôles** : les comptes commencent avec `USER_GENERIC`. Les rôles administrateur technique, niveaux 1 à 3, administrateur/gestionnaire de bergerie et vétérinaire sont des grants distincts. En J2, les rôles scoped de bergerie sont représentés mais ne sont pas attribuables, car aucun modèle Bergerie n'existe alors. Une session abonnée ne peut donc pas être créée tant qu'un grant scoped valable n'existe pas.
+- **Matrice opérationnelle confirmée** : en J2, les niveaux administrateur 1 à 3 peuvent créer/modifier les animaux et modérer le fil public; seul l'administrateur technique peut lister, activer/suspendre les comptes et accorder/retirer les niveaux 1 à 3. Une contrainte PostgreSQL garantit un seul rôle d'administrateur technique.
 - **Administrateur initial** : aucun secret par défaut, compte prérempli ou credential n'est stocké dans le code. La commande `admin:provision` exige les variables `INITIAL_ADMIN_*` et rattache à la première identité technique les animaux J2 dont le propriétaire est nul. Elle échoue si un rôle technique existe déjà.
 - **Migration de propriété** : l'ajout de `animals.owner_account_id` est nullable afin qu'une base existante puisse migrer avant de connaître l'identité initiale. La commande de provisionnement effectue le backfill atomique dans sa transaction. Aucune valeur propriétaire n'est inventée par la migration. Les nouveaux animaux sont toujours créés avec l'ID du compte administrateur authentifié.
 - **PIN et email** : le PIN numérique à six chiffres est conservé comme chaîne et dérivé avec scrypt, sel aléatoire et secret `AUTH_PEPPER` (minimum 32 caractères). L'email est vérifié une fois à l'inscription avec un code temporaire, non réutilisable, stocké sous forme HMAC; cinq erreurs entraînent un verrouillage de 15 minutes. Le login applique également cinq échecs par username puis un verrouillage de 15 minutes. Aucun OTP n'est demandé à chaque connexion. L'envoi nécessite un serveur SMTP configuré; l'API renvoie HTTP 503 si la configuration manque.
 - **Sessions** : les jetons sont opaques et aléatoires; seule leur empreinte SHA-256 est stockée et chaque session peut être révoquée. Une session web utilise le cookie `HttpOnly`, `SameSite=Lax`, `Secure` en production et est rejetée après 10 minutes sans activité API. L'interface web compte également l'inactivité utilisateur et appelle la déconnexion après 10 minutes. Le mobile reçoit un bearer token uniquement depuis son endpoint dédié et le garde dans `expo-secure-store`; l'écran se verrouille après 10 minutes via l'authentification locale du téléphone et le serveur expire la session après 24 heures d'inactivité.
-- **Visibilité** : les visiteurs et profils génériques peuvent lire les fiches animales et les publications approuvées. Seuls les comptes génériques actifs peuvent proposer un texte au fil; il reste invisible jusqu'à modération. Les animaux ne peuvent être créés/modifiés qu'avec une session administrateur. Les autorisations serveur sont appliquées même si l'interface web/mobile est contournée.
+- **Visibilité** : en J2, les profils génériques peuvent lire les fiches animales et les publications approuvées. Seuls les comptes génériques actifs peuvent proposer un texte au fil; il reste invisible jusqu'à modération. Les animaux ne peuvent être créés/modifiés qu'avec une session administrateur. Les autorisations serveur sont appliquées même si l'interface web/mobile est contournée.
 - **Fil public J2** : modèle texte seulement, limité à 2 000 caractères, états `PENDING`, `PUBLISHED`, `REJECTED`; aucun média, commentaire, réaction, modification ou suppression de publication n'est ajouté. Cette fonction minimale couvre la demande de partage générique sans publier immédiatement du contenu non modéré.
 - **Dépendances ajoutées** : `expo-local-authentication` et `expo-secure-store` alignés sur Expo SDK 58; `cookie` pour lire le cookie de session côté API; Nodemailer 10.6.1, version corrigée choisie pour la nouvelle fonction SMTP, avec ses types intégrés. Les versions majeures existantes et les overrides Expo/Prisma validés n'ont pas été changés.
-- **Périmètre exclu** : aucun modèle ni écran J3 (bergeries, affectation scoped, fiche mouton complète, généalogie, album/photo), aucun module santé/reproduction/vente, aucune récupération de mot de passe, aucun OTP à la connexion, aucune attribution de rôle vétérinaire/bergerie avant la modélisation de ces scopes.
+- **Périmètre exclu en J2** : aucun modèle ni écran J3 (bergeries, affectation scoped, fiche mouton complète, généalogie, album/photo), aucun module santé/reproduction/vente, aucune récupération de mot de passe, aucun OTP à la connexion, aucune attribution de rôle vétérinaire/bergerie avant la modélisation de ces scopes.
+
+## Décisions J3 — matrice d'accès animaux et bergeries
+
+Toutes les routes de données J3 exigent une session serveur valide liée à un
+compte actif. Les visiteurs et sessions invitées ne lisent pas les fiches
+animales ou les brouillons de bergerie. Une ressource hors portée est renvoyée
+comme introuvable afin de ne pas confirmer son existence.
+
+| Rôle                                                             | Lire animaux                                          | Créer/modifier animaux | Transférer animal | Lire bergerie                        | Modifier bergerie                                   | Photos                                                                                            | Modérer / désigner                                                                    |
+| ---------------------------------------------------------------- | ----------------------------------------------------- | ---------------------- | ----------------- | ------------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Compte générique/abonné connecté                                 | Animaux d'une bergerie approuvée seulement            | Non                    | Non               | Bergeries approuvées seulement       | Créer une fiche en attente                          | Photos actives des animaux lisibles                                                               | Non                                                                                   |
+| Propriétaire principal (`SHEEPFOLD_ADMIN` scoped + propriétaire) | Tous les animaux de sa bergerie, quel que soit l'état | Oui, dans sa bergerie  | Oui               | Ses fiches et brouillons, tous états | Soumettre des modifications; gérer les rôles scoped | Lire, importer, légender, définir la principale et remplacer; pas d'accès aux archives remplacées | Désignations scoped; peut révoquer les désignations sauf son propre rôle propriétaire |
+| Copropriétaire (`SHEEPFOLD_ADMIN` scoped)                        | Animaux de sa bergerie                                | Oui, dans sa bergerie  | Non               | Fiche et brouillons de sa bergerie   | Soumettre des modifications                         | Photos actives en lecture/écriture; pas d'accès aux archives remplacées                           | Non                                                                                   |
+| Gestionnaire (`SHEEPFOLD_MANAGER` scoped)                        | Animaux de sa bergerie                                | Oui, dans sa bergerie  | Non               | Fiche de sa bergerie                 | Non                                                 | Photos actives en lecture/écriture; pas d'accès aux archives remplacées                           | Non                                                                                   |
+| Vétérinaire (`VETERINARIAN` scoped)                              | Animaux de sa bergerie, lecture seule                 | Non                    | Non               | Fiche de sa bergerie                 | Non                                                 | Photos actives en lecture seule                                                                   | Non                                                                                   |
+| Administrateur niveau 1                                          | Toutes les fiches, états inclus                       | Oui                    | Oui               | Toutes, états et brouillons inclus   | Administration des fiches                           | Toutes les photos, archives remplacées incluses                                                   | Désignations scoped                                                                   |
+| Administrateur niveau 2                                          | Toutes les fiches, états inclus                       | Oui                    | Oui par héritage  | Toutes, états et brouillons inclus   | Administration des fiches                           | Toutes les photos, archives remplacées incluses                                                   | Approuver/rejeter; droits de désignation hérités du niveau 1                          |
+| Administrateur niveau 3                                          | Toutes les fiches, états inclus                       | Oui                    | Oui par héritage  | Toutes, états et brouillons inclus   | Administration des fiches                           | Toutes les photos, archives remplacées incluses                                                   | Approuver/rejeter, désigner et configurer les profils                                 |
+| Administrateur technique                                         | Aucun accès métier                                    | Non                    | Non               | Aucun accès métier                   | Non                                                 | Aucun accès, y compris aux archives                                                               | Gestion technique des comptes/admins uniquement                                       |
+
+Une lecture générique d'animaux ne retourne que les animaux liés à une bergerie
+approuvée. Les habilitations scoped ne s'appliquent qu'à leur `scopeId`.
+L'identifiant de compte ayant créé une fiche ne confère pas à lui seul un accès
+ultérieur à cette fiche. La hiérarchie des niveaux administratifs est héritée
+vers le haut; l'administrateur technique ne fait pas partie de cette hiérarchie.
+Les énumérations `status` et `role` des DTO sont strictement validées.
+
+Les photos actives sont ordonnées photo principale d'abord, puis par date
+d'ajout croissante. L'album conserve au plus 12 photos actives; remplacer une
+photo archive la précédente sans supprimer son fichier ni compter cette archive
+dans le plafond. La consultation des archives est réservée aux administrateurs
+niveaux 1 à 3. La suppression physique et le réordonnancement manuel ne sont
+pas exposés. Le stockage est local côté API et les imports sont convertis en
+WebP.
+
+La fiche généalogique inclut l'animal courant et jusqu'à trois niveaux
+d'ancêtres. Les liens père/mère doivent respecter le sexe, les parents doivent
+être nés avant l'enfant lorsque les dates sont connues, et les cycles ou un
+quatrième niveau d'ancêtres sont refusés.
+
+Les changements de bergerie d'un animal passent uniquement par
+`POST /animals/:id/transfers`; cette mutation vérifie le propriétaire de la
+bergerie source ou un rôle administrateur niveau 1+, conditionne la mise à jour
+à l'appartenance observée et enregistre transfert et audit dans une transaction
+sérialisable. Les attributions et révocations de rôles scoped sont auditées.
+
+L'interface admin présente les parcours d'album, pedigree, transferts,
+modération des brouillons et gestion des rôles scoped. L'API autorise la
+consultation/recherche des comptes actifs et les mutations uniquement au
+propriétaire principal ou aux administrateurs métier de niveau 1+. La
+configuration dynamique des droits des profils administrateur (décisions 17
+et 18) n'est pas implémentée; la hiérarchie et cette matrice demeurent
+statiques. Les réponses aux décisions 17–18 sont validées; le travail sur les
+profils reste donc dans le périmètre, pas une décision reportée.
+
+Le précontrôle représentatif du 2026-12-01 n'a trouvé ni dump J2 assaini ni
+archive photo. Les ressources Docker persistantes préexistantes ont été
+laissées intactes; aucune migration représentative n'a été tentée. Il faut une
+copie autorisée et anonymisée cohérente base/fichiers avant de poursuivre ces
+tests.
+
+La portée J3 mobile n'est pas exigée par les décisions validées; aucun écran ni
+flux mobile J3 n'est implémenté.
 
 ## Justification des fichiers
 

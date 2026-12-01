@@ -39,13 +39,17 @@ export async function apiRequest<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (
+    !headers.has('Content-Type') &&
+    !(typeof FormData !== 'undefined' && init?.body instanceof FormData)
+  ) {
+    headers.set('Content-Type', 'application/json');
+  }
   const response = await fetch(`${API_URL}/api${path}`, {
     ...init,
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...init?.headers,
-    },
+    headers,
   });
   if (!response.ok) {
     throw new ApiError(await responseMessage(response), response.status);

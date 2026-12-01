@@ -15,9 +15,11 @@ const ADMIN_ROLES: AccountRole[] = [
 export function AuthGate({
   children,
   requiredRoles = ADMIN_ROLES,
+  requireAdministrator = true,
 }: {
   children: ReactNode;
   requiredRoles?: AccountRole[];
+  requireAdministrator?: boolean;
 }) {
   const { session, loading, error } = useSession();
   const router = useRouter();
@@ -28,12 +30,13 @@ export function AuthGate({
     }
     if (
       !session?.account ||
-      session.type !== 'ADMINISTRATOR' ||
-      !session.account.roles.some((role) => requiredRoles.includes(role))
+      (requireAdministrator && session.type !== 'ADMINISTRATOR') ||
+      (requiredRoles.length > 0 &&
+        !session.account.roles.some((role) => requiredRoles.includes(role)))
     ) {
       router.replace('/login');
     }
-  }, [loading, requiredRoles, router, session]);
+  }, [loading, requireAdministrator, requiredRoles, router, session]);
 
   if (loading || !session?.account) {
     return (
@@ -44,8 +47,9 @@ export function AuthGate({
   }
 
   if (
-    session.type !== 'ADMINISTRATOR' ||
-    !session.account.roles.some((role) => requiredRoles.includes(role))
+    (requireAdministrator && session.type !== 'ADMINISTRATOR') ||
+    (requiredRoles.length > 0 &&
+      !session.account.roles.some((role) => requiredRoles.includes(role)))
   ) {
     return (
       <main className="mx-auto max-w-3xl px-6 py-12">

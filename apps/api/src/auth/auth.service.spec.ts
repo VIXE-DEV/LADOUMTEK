@@ -307,4 +307,24 @@ describe('AuthService', () => {
       data: { revokedAt: expect.any(Date) },
     });
   });
+
+  it('rejects a session that was already revoked', async () => {
+    prisma.authSession.findUnique.mockResolvedValue({
+      id: 'revoked-session-id',
+      tokenHash: 'unused',
+      accountId: ACCOUNT_ID,
+      type: SessionType.GENERIC,
+      client: SessionClient.WEB,
+      createdAt: NOW,
+      lastActivityAt: NOW,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      revokedAt: NOW,
+      account: createAccount(),
+    });
+
+    await expect(
+      authService.loadSession('revoked-session-token'),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(prisma.authSession.update).not.toHaveBeenCalled();
+  });
 });

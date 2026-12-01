@@ -52,6 +52,23 @@ enum PublicPostStatus {
   REJECTED
 }
 
+enum SheepfoldStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SheepfoldDraftStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AnimalPhotoStatus {
+  ACTIVE
+  REPLACED
+}
+
 model Account {
   id                              String              @id @default(uuid()) @db.Uuid
   username                        String              @unique @db.VarChar(32)
@@ -76,6 +93,12 @@ model Account {
   posts                           PublicPost[]        @relation("PostAuthor")
   moderatedPosts                  PublicPost[]        @relation("PostModerator")
   assignedRoleGrants              AccountRoleGrant[]  @relation("RoleAssignedBy")
+  sheepfolds                      Sheepfold[]         @relation("SheepfoldOwner")
+  sheepfoldDrafts                 SheepfoldDraft[]
+  sheepfoldAudits                 SheepfoldAudit[]
+  animalTransfersPerformed        AnimalTransfer[]    @relation("AnimalTransferPerformed")
+  animalAudits                    AnimalAudit[]
+  animalPhotosImported            AnimalPhoto[]       @relation("AnimalPhotoImporter")
 
   @@map("accounts")
 }
@@ -152,16 +175,132 @@ model PublicPost {
 }
 
 model Animal {
-  id             String    @id @default(uuid()) @db.Uuid
-  earTag         String    @unique @map("ear_tag") @db.VarChar(64)
-  name           String?   @db.VarChar(120)
+  id             String           @id @default(uuid()) @db.Uuid
+  earTag         String           @unique @map("ear_tag") @db.VarChar(64)
+  name           String?          @db.VarChar(120)
   sex            AnimalSex
-  birthDate      DateTime? @map("birth_date") @db.Date
-  ownerAccountId String?   @map("owner_account_id") @db.Uuid
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
-  ownerAccount   Account?  @relation(fields: [ownerAccountId], references: [id], onDelete: SetNull)
+  birthDate      DateTime?        @map("birth_date") @db.Date
+  ownerAccountId String?          @map("owner_account_id") @db.Uuid
+  sheepfoldId    String?          @map("sheepfold_id") @db.Uuid
+  fatherId       String?          @map("father_id") @db.Uuid
+  motherId       String?          @map("mother_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  ownerAccount   Account?         @relation(fields: [ownerAccountId], references: [id], onDelete: SetNull)
+  sheepfold      Sheepfold?       @relation(fields: [sheepfoldId], references: [id], onDelete: SetNull)
+  father         Animal?          @relation("AnimalFather", fields: [fatherId], references: [id], onDelete: SetNull)
+  fatherChildren Animal[]         @relation("AnimalFather")
+  mother         Animal?          @relation("AnimalMother", fields: [motherId], references: [id], onDelete: SetNull)
+  motherChildren Animal[]         @relation("AnimalMother")
+  transfers      AnimalTransfer[]
+  audits         AnimalAudit[]
+  photos         AnimalPhoto[]
 
   @@index([ownerAccountId])
+  @@index([sheepfoldId])
   @@map("animals")
+}
+
+model AnimalPhoto {
+  id          String            @id @default(uuid()) @db.Uuid
+  animalId    String            @map("animal_id") @db.Uuid
+  importerId  String            @map("importer_id") @db.Uuid
+  status      AnimalPhotoStatus @default(ACTIVE)
+  caption     String?           @db.VarChar(500)
+  storagePath String            @map("storage_path") @db.VarChar(1000)
+  mimeType    String            @map("mime_type") @db.VarChar(32)
+  isPrimary   Boolean           @default(false) @map("is_primary")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  animal      Animal            @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  importer    Account           @relation("AnimalPhotoImporter", fields: [importerId], references: [id], onDelete: Restrict)
+
+  @@index([animalId, createdAt])
+  @@map("animal_photos")
+}
+
+model Sheepfold {
+  id                 String           @id @default(uuid()) @db.Uuid
+  name               String           @db.VarChar(160)
+  address            String           @db.VarChar(500)
+  ownerAccountId     String           @map("owner_account_id") @db.Uuid
+  duplicateWarning   Boolean          @default(false) @map("duplicate_warning")
+  status             SheepfoldStatus  @default(PENDING)
+  moderatorAccountId String?          @map("moderator_account_id") @db.Uuid
+  moderatedAt        DateTime?        @map("moderated_at")
+  moderationReason   String?          @map("moderation_reason") @db.VarChar(500)
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  ownerAccount       Account          @relation("SheepfoldOwner", fields: [ownerAccountId], references: [id], onDelete: Restrict)
+  animals            Animal[]
+  drafts             SheepfoldDraft[]
+  audits             SheepfoldAudit[]
+  transfersFrom      AnimalTransfer[] @relation("AnimalTransferFrom")
+  transfersTo        AnimalTransfer[] @relation("AnimalTransferTo")
+
+  @@index([status, name])
+  @@map("sheepfolds")
+}
+
+model SheepfoldDraft {
+  id                 String               @id @default(uuid()) @db.Uuid
+  sheepfoldId        String               @map("sheepfold_id") @db.Uuid
+  authorAccountId    String               @map("author_account_id") @db.Uuid
+  name               String               @db.VarChar(160)
+  address            String               @db.VarChar(500)
+  status             SheepfoldDraftStatus @default(PENDING)
+  moderatorAccountId String?              @map("moderator_account_id") @db.Uuid
+  moderatedAt        DateTime?            @map("moderated_at")
+  moderationReason   String?              @map("moderation_reason") @db.VarChar(500)
+  createdAt          DateTime             @default(now()) @map("created_at")
+  author             Account              @relation(fields: [authorAccountId], references: [id], onDelete: Restrict)
+  sheepfold          Sheepfold            @relation(fields: [sheepfoldId], references: [id], onDelete: Cascade)
+
+  @@index([sheepfoldId, status])
+  @@map("sheepfold_drafts")
+}
+
+model SheepfoldAudit {
+  id             String    @id @default(uuid()) @db.Uuid
+  sheepfoldId    String    @map("sheepfold_id") @db.Uuid
+  actorAccountId String    @map("actor_account_id") @db.Uuid
+  draftId        String?   @map("draft_id") @db.Uuid
+  action         String    @db.VarChar(32)
+  reason         String?   @db.VarChar(500)
+  changes        Json
+  createdAt      DateTime  @default(now()) @map("created_at")
+  sheepfold      Sheepfold @relation(fields: [sheepfoldId], references: [id], onDelete: Cascade)
+  actor          Account   @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@index([sheepfoldId, createdAt])
+  @@map("sheepfold_audits")
+}
+
+model AnimalTransfer {
+  id              String     @id @default(uuid()) @db.Uuid
+  animalId        String     @map("animal_id") @db.Uuid
+  fromSheepfoldId String?    @map("from_sheepfold_id") @db.Uuid
+  toSheepfoldId   String     @map("to_sheepfold_id") @db.Uuid
+  performedById   String     @map("performed_by_id") @db.Uuid
+  createdAt       DateTime   @default(now()) @map("created_at")
+  animal          Animal     @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  fromSheepfold   Sheepfold? @relation("AnimalTransferFrom", fields: [fromSheepfoldId], references: [id], onDelete: Restrict)
+  toSheepfold     Sheepfold  @relation("AnimalTransferTo", fields: [toSheepfoldId], references: [id], onDelete: Restrict)
+  performedBy     Account    @relation("AnimalTransferPerformed", fields: [performedById], references: [id], onDelete: Restrict)
+
+  @@index([animalId, createdAt])
+  @@map("animal_transfers")
+}
+
+model AnimalAudit {
+  id        String   @id @default(uuid()) @db.Uuid
+  animalId  String   @map("animal_id") @db.Uuid
+  accountId String   @map("account_id") @db.Uuid
+  action    String   @db.VarChar(32)
+  changes   Json
+  createdAt DateTime @default(now()) @map("created_at")
+  animal    Animal   @relation(fields: [animalId], references: [id], onDelete: Cascade)
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([animalId, createdAt])
+  @@map("animal_audits")
 }
