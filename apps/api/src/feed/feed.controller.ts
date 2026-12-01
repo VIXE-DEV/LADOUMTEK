@@ -16,21 +16,13 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { AccountRole } from '../generated/prisma/client';
 import { AuthenticatedRequest } from '../auth/auth.types';
-import { RequireRoles } from '../auth/require-roles.decorator';
-import { RolesGuard } from '../auth/roles.guard';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import { RequirePermission } from '../auth/require-permission.decorator';
 import { SessionGuard } from '../auth/session.guard';
 import { CreatePostDto } from './dto/create-post.dto';
 import { ModeratePostDto } from './dto/moderate-post.dto';
 import { FeedService } from './feed.service';
-
-const CONTENT_MODERATOR_ROLES = [
-  AccountRole.ADMIN_TECHNICAL,
-  AccountRole.ADMIN_LEVEL_1,
-  AccountRole.ADMIN_LEVEL_2,
-  AccountRole.ADMIN_LEVEL_3,
-];
 
 @ApiTags('feed')
 @Controller('feed')
@@ -38,13 +30,16 @@ export class FeedController {
   constructor(private readonly feedService: FeedService) {}
 
   @Get()
+  @UseGuards(PermissionsGuard)
+  @RequirePermission('feed.view')
   @ApiOperation({ summary: 'List public, moderated content' })
   findPublished() {
     return this.feedService.findPublished();
   }
 
   @Post('posts')
-  @UseGuards(SessionGuard)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('feed.view')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Submit text for moderation' })
   @ApiCreatedResponse({ description: 'Content submitted for review' })
@@ -58,8 +53,8 @@ export class FeedController {
   }
 
   @Get('moderation/pending')
-  @UseGuards(SessionGuard, RolesGuard)
-  @RequireRoles(...CONTENT_MODERATOR_ROLES)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('feed.manage')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List content pending moderation' })
   findPending() {
@@ -67,8 +62,8 @@ export class FeedController {
   }
 
   @Patch('moderation/:id')
-  @UseGuards(SessionGuard, RolesGuard)
-  @RequireRoles(...CONTENT_MODERATOR_ROLES)
+  @UseGuards(SessionGuard, PermissionsGuard)
+  @RequirePermission('feed.manage')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Publish or reject pending content' })
   @ApiNotFoundResponse({ description: 'Content not found' })

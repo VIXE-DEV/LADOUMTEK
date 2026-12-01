@@ -147,12 +147,148 @@ describe('Authentication and authorization HTTP integration', () => {
       findMany: jest.fn(({ where }: { where: { accountId: string } }) =>
         where.accountId === adminAccountId
           ? [{ role: AccountRole.ADMIN_LEVEL_1, scopeId: null }]
-          : [
-              {
-                role: AccountRole.SHEEPFOLD_MANAGER,
-                scopeId: 'my-sheepfold',
-              },
-            ],
+          : where.accountId === '4bf764e7-a3ef-47df-a7be-f0880f3db57f'
+            ? [{ role: AccountRole.USER_GENERIC, scopeId: null }]
+            : [
+                {
+                  role: AccountRole.SHEEPFOLD_MANAGER,
+                  scopeId: 'my-sheepfold',
+                },
+              ],
+      ),
+    },
+    accountPermissionProfile: {
+      findMany: jest.fn(({ where }: { where: { accountId: string } }) =>
+        Promise.resolve(
+          where.accountId === adminAccountId
+            ? [
+                {
+                  scope: 'GLOBAL',
+                  scopeId: null,
+                  profile: {
+                    active: true,
+                    grants: [
+                      { permission: { code: 'ANIMAL_VIEW', active: true } },
+                      { permission: { code: 'animals.manage', active: true } },
+                      { permission: { code: 'animals.view', active: true } },
+                      { permission: { code: 'ANIMAL_VIEW', active: true } },
+                      { permission: { code: 'ANIMAL_CREATE', active: true } },
+                      { permission: { code: 'ANIMAL_UPDATE', active: true } },
+                      {
+                        permission: {
+                          code: 'animals.manage_owned',
+                          active: true,
+                        },
+                      },
+                      { permission: { code: 'ANIMAL_CREATE', active: true } },
+                      { permission: { code: 'ANIMAL_TRANSFER', active: true } },
+                      {
+                        permission: { code: 'ANIMAL_PHOTO_VIEW', active: true },
+                      },
+                      {
+                        permission: {
+                          code: 'ANIMAL_PHOTO_CREATE',
+                          active: true,
+                        },
+                      },
+                      {
+                        permission: {
+                          code: 'ANIMAL_PHOTO_REPLACE',
+                          active: true,
+                        },
+                      },
+                      { permission: { code: 'SHEEPFOLD_VIEW', active: true } },
+                      {
+                        permission: { code: 'SHEEPFOLD_UPDATE', active: true },
+                      },
+                      {
+                        permission: {
+                          code: 'SHEEPFOLD_MEMBER_MANAGE',
+                          active: true,
+                        },
+                      },
+                      {
+                        permission: {
+                          code: 'SHEEPFOLD_MODERATE',
+                          active: true,
+                        },
+                      },
+                      { permission: { code: 'louma.manage', active: true } },
+                    ],
+                  },
+                },
+              ]
+            : where.accountId === '4bf764e7-a3ef-47df-a7be-f0880f3db57f'
+              ? [
+                  {
+                    scope: 'GLOBAL',
+                    scopeId: null,
+                    profile: {
+                      active: true,
+                      grants: [
+                        { permission: { code: 'ANIMAL_VIEW', active: true } },
+                        {
+                          permission: {
+                            code: 'ANIMAL_PHOTO_VIEW',
+                            active: true,
+                          },
+                        },
+                        {
+                          permission: { code: 'SHEEPFOLD_VIEW', active: true },
+                        },
+                        { permission: { code: 'animals.view', active: true } },
+                        { permission: { code: 'louma.view', active: true } },
+                        {
+                          permission: {
+                            code: 'louma.view_seller_contact',
+                            active: true,
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ]
+              : [
+                  {
+                    scope: 'SHEEPFOLD',
+                    scopeId: 'my-sheepfold',
+                    profile: {
+                      active: true,
+                      grants: [
+                        { permission: { code: 'ANIMAL_VIEW', active: true } },
+                        { permission: { code: 'ANIMAL_UPDATE', active: true } },
+                        {
+                          permission: {
+                            code: 'animals.manage_owned',
+                            active: true,
+                          },
+                        },
+                        {
+                          permission: {
+                            code: 'ANIMAL_PHOTO_VIEW',
+                            active: true,
+                          },
+                        },
+                        {
+                          permission: {
+                            code: 'ANIMAL_PHOTO_CREATE',
+                            active: true,
+                          },
+                        },
+                        {
+                          permission: {
+                            code: 'ANIMAL_PHOTO_REPLACE',
+                            active: true,
+                          },
+                        },
+                        {
+                          permission: { code: 'SHEEPFOLD_VIEW', active: true },
+                        },
+                      ],
+                    },
+                  },
+                ],
+        ),
       ),
     },
     $transaction: jest.fn(),
@@ -339,10 +475,7 @@ describe('Authentication and authorization HTTP integration', () => {
     expect(prisma.animal.findMany).toHaveBeenCalledWith({
       include: { sheepfold: true },
       where: {
-        OR: [
-          { sheepfold: { status: 'APPROVED' } },
-          { sheepfoldId: { in: ['my-sheepfold'] } },
-        ],
+        OR: [{ sheepfold: { status: 'APPROVED' } }],
       },
       orderBy: { earTag: 'asc' },
     });
@@ -482,6 +615,19 @@ describe('Authentication and authorization HTTP integration', () => {
         data: expect.objectContaining({ action: 'TRANSFER' }),
       }),
     );
+  });
+
+  it('refuses API operations after the dynamic permission is removed', async () => {
+    prisma.accountPermissionProfile.findMany = jest.fn().mockResolvedValue([]);
+    const response = await fetch(`${baseUrl}/api/animals`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer admin-token',
+      },
+      body: JSON.stringify({ earTag: 'LDM-DENIED', sex: 'FEMALE' }),
+    });
+    expect(response.status).toBe(403);
   });
 
   it('authenticates web sessions from the HttpOnly cookie', async () => {
